@@ -28,6 +28,8 @@ Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that
 
 For the full list of fork-specific features and bug fixes, see [CHANGELOG.md](CHANGELOG.md).
 
+The fork merges upstream `danieldaeschle/rusty-teams` weekly, so upstream fixes and features arrive here on a regular cadence.
+
 ## Known bugs
 
 - **Intermittent meeting screenshare failure.** Occasionally, an incoming screenshare in a meeting does not appear (or freezes mid-share) until leaving and rejoining the meeting. Under investigation.
