@@ -2,7 +2,7 @@
 
 <img src="crates/app/assets/icon/teams-fast-256.png" alt="Rusty Teams logo" width="112">
 
-# Rusty Teams
+# Rusty Teams NJ
 
 **A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS without admin approval.**
 
