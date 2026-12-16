@@ -137,11 +137,12 @@ pub fn spawn_video_pump(
             let Some(picture) = picture_from_frame(frame, key.max_width()) else {
                 continue;
             };
+            let is_screen = key == VideoKey::Screen;
             let (width, height) = (picture.width, picture.height);
             // A frame fetched before the route changed must not land after the switch.
             if hub.publish_if(key, picture, || router.is_current(&mid, generation)) {
                 counters.published.fetch_add(1, Ordering::Relaxed);
-                if key == VideoKey::Screen {
+                if is_screen {
                     let observation =
                         share_resolution.observe(width, height, Instant::now());
                     if let Some(detail) = observation.change_detail {
