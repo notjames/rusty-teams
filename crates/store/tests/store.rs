@@ -1442,6 +1442,36 @@ fn search_filters_by_sender_and_ignores_unsearchable_input() {
 }
 
 #[test]
+fn search_filters_by_quoted_multi_word_sender() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_messages(&[
+            html_message("c1", "m1", 1, "Ada Example", "<p>report</p>"),
+            html_message("c1", "m2", 2, "Ada Lovelace", "<p>report</p>"),
+            html_message("c1", "m3", 3, "Bob Sample", "<p>Lovelace report</p>"),
+        ])
+        .unwrap();
+    assert_eq!(
+        ids_of(
+            &store
+                .search_messages("from:\"Ada Lovelace\" report", None, 10)
+                .unwrap()
+        ),
+        ["m2"]
+    );
+    assert_eq!(
+        ids_of(&store.search_messages("from:\"Ada Love", None, 10).unwrap()),
+        ["m2"]
+    );
+    assert!(
+        store
+            .search_messages("from:\"\"", None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn search_follows_edits_and_deletes() {
     let store = Store::open_in_memory().unwrap();
     store

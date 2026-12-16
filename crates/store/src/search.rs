@@ -73,20 +73,41 @@ pub(crate) fn backfill(transaction: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Prefix-AND query. `from:name` filters on the sender. `None` when nothing searchable is left.
+/// Prefix-AND query. `from:name` or `from:"first last"` filters on the sender.
+/// `None` when nothing searchable is left.
 fn match_expression(query: &str) -> Option<String> {
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .filter_map(|word| {
-            let (column, text) = match word.strip_prefix(SENDER_FILTER) {
-                Some(rest) => ("sender : ", rest),
-                None => ("", word),
-            };
-            text.chars()
-                .any(char::is_alphanumeric)
-                .then(|| format!("{column}\"{}\"*", text.replace('"', "\"\"")))
-        })
-        .collect();
+    let mut terms = Vec::new();
+    let mut rest = query;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        let (column, text) = if let Some(after_prefix) = rest.strip_prefix(SENDER_FILTER) {
+            if let Some(after_quote) = after_prefix.strip_prefix('"') {
+                let (quoted, remaining) = match after_quote.find('"') {
+                    Some(end) => (&after_quote[..end], &after_quote[end + 1..]),
+                    None => (after_quote, ""),
+                };
+                rest = remaining;
+                ("sender : ", quoted)
+            } else {
+                let end = after_prefix
+                    .find(char::is_whitespace)
+                    .unwrap_or(after_prefix.len());
+                rest = &after_prefix[end..];
+                ("sender : ", &after_prefix[..end])
+            }
+        } else {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let word = &rest[..end];
+            rest = &rest[end..];
+            ("", word)
+        };
+        if text.chars().any(char::is_alphanumeric) {
+            terms.push(format!("{column}\"{}\"*", text.replace('"', "\"\"")));
+        }
+    }
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
@@ -218,5 +239,18 @@ mod tests {
     fn expression_drops_punctuation_only_words() {
         assert!(match_expression("- ::").is_none());
         assert!(match_expression("   ").is_none());
+    }
+
+    #[test]
+    fn expression_supports_quoted_multi_word_sender() {
+        assert_eq!(
+            match_expression("from:\"Ada Lovelace\" report").unwrap(),
+            "sender : \"Ada Lovelace\"* \"report\"*"
+        );
+        assert_eq!(
+            match_expression("from:\"Ada Love").unwrap(),
+            "sender : \"Ada Love\"*"
+        );
+        assert!(match_expression("from:\"\"").is_none());
     }
 }
