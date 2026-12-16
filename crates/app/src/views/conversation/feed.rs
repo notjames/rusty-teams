@@ -200,17 +200,25 @@ impl ConversationView {
 
     pub(super) fn sync_reply_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reply_root = None;
-        let (Some(composer), Some(conversation_id)) =
-            (self.reply_composer.clone(), self.conversation_id())
-        else {
+        let Some(conversation_id) = self.conversation_id() else {
             return;
         };
-        composer.update(cx, |composer, cx| {
-            composer.set_conversation(&conversation_id, window, cx);
-            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
-            composer.set_text("", window, cx);
-            composer.set_reply(None, cx);
-        });
+        if let Some(composer) = self.reply_composer.clone() {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(&conversation_id, window, cx);
+                composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+                composer.set_text("", window, cx);
+                composer.set_reply(None, cx);
+            });
+        }
+        if let Some(composer) = self.side_thread_composer.clone() {
+            composer.update(cx, |composer, cx| {
+                composer.set_conversation(&conversation_id, window, cx);
+                composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+                composer.set_text("", window, cx);
+                composer.set_reply(None, cx);
+            });
+        }
     }
 
     pub(super) fn open_reply_editor(

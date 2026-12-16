@@ -298,7 +298,7 @@ pub struct ConversationView {
     last_channel_layout: crate::chat_settings_actions::ChannelLayout,
     side_thread_root: Option<String>,
     side_thread_width: f32,
-    side_thread_input: Option<Entity<InputState>>,
+    side_thread_composer: Option<Entity<Composer>>,
     side_thread_subscription: Option<Subscription>,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
@@ -984,7 +984,7 @@ impl ConversationView {
             last_channel_layout,
             side_thread_root: None,
             side_thread_width,
-            side_thread_input: None,
+            side_thread_composer: None,
             side_thread_subscription: None,
             older_anchor: None,
             draft,
@@ -1878,8 +1878,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.side_thread_root = Some(root_id);
-        let input = self.ensure_side_thread_input(window, cx);
-        input.update(cx, |input, cx| input.focus(window, cx));
+        let composer = self.ensure_side_thread_composer(window, cx);
+        let conversation_id = self.conversation_id();
+        composer.update(cx, |composer, cx| {
+            if let Some(conversation_id) = conversation_id.as_deref() {
+                composer.set_conversation(conversation_id, window, cx);
+            }
+            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+            composer.focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -1888,49 +1895,43 @@ impl ConversationView {
         cx.notify();
     }
 
-    fn ensure_side_thread_input(
+    fn ensure_side_thread_composer(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some(input) = &self.side_thread_input {
-            return input.clone();
+    ) -> Entity<Composer> {
+        if let Some(composer) = &self.side_thread_composer {
+            return composer.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Reply in thread..."));
-        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
-            if matches!(
-                event,
-                gpui_kit::component::input::InputEvent::PressEnter { shift: false, .. }
-            ) {
-                let text = input.read(cx).value().to_string();
-                let trimmed = text.trim().to_owned();
-                if !trimmed.is_empty()
-                    && let Some(root_id) = this.side_thread_root.clone()
-                {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                    let outgoing = crate::views::composer::Outgoing {
-                        draft: teams_core::Draft::plain(&trimmed),
-                        subject: None,
-                        mentions: Vec::new(),
-                        reply: None,
-                        edit: None,
-                        images: Vec::new(),
-                        files: Vec::new(),
-                        link_preview: None,
-                        importance: store::MessageImportance::Normal,
-                        banner: None,
-                    };
-                    let id = format!(
-                        "side-thread-{}",
-                        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
-                    );
-                    this.send_as(id, outgoing, Some(root_id), window, cx);
+        let composer = cx.new(|cx| Composer::new(self.app.clone(), window, cx).inline());
+        let conversation_id = self.conversation_id();
+        composer.update(cx, |composer, cx| {
+            if let Some(conversation_id) = conversation_id.as_deref() {
+                composer.set_conversation(conversation_id, window, cx);
+            }
+            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+        });
+        let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
+            match event {
+                ComposerEvent::Submit(outgoing) => {
+                    if let Some(root_id) = this.side_thread_root.clone() {
+                        let id = format!(
+                            "side-thread-{}",
+                            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+                        );
+                        this.send_as(id, (**outgoing).clone(), Some(root_id), window, cx);
+                    }
                 }
+                ComposerEvent::Typing(active) => {
+                    this.send_typing_in(this.side_thread_root.clone(), *active, cx);
+                }
+                ComposerEvent::FocusMessages => window.focus(&this.focus_handle, cx),
+                _ => {}
             }
         });
         self.side_thread_subscription = Some(subscription);
-        self.side_thread_input = Some(input.clone());
-        input
+        self.side_thread_composer = Some(composer.clone());
+        composer
     }
 
     fn render_side_thread_pane(
@@ -1939,7 +1940,7 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let input = self.ensure_side_thread_input(window, cx);
+        let composer = self.ensure_side_thread_composer(window, cx);
         let Some(conversation_id) = self.current.as_ref().map(|c| match &c.selection {
             Selection::Chat(id) | Selection::Channel(id) => id.clone(),
         }) else {
@@ -2057,18 +2058,7 @@ impl ConversationView {
                     .p(px(10.))
                     .border_t_1()
                     .border_color(theme::border())
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(6.))
-                            .rounded(px(8.))
-                            .bg(theme::surface_raised())
-                            .child(
-                                gpui_kit::component::input::Input::new(&input)
-                                    .appearance(false)
-                                    .bordered(false),
-                            ),
-                    ),
+                    .child(composer),
             )
             .into_any_element()
     }
