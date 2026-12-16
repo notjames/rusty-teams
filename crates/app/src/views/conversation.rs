@@ -50,6 +50,7 @@ mod render_env;
 mod scheduled;
 mod send;
 mod shared;
+mod side_thread_list;
 
 use super::add_people_dialog::open_add_people;
 use super::attachments::FileActions;
@@ -104,6 +105,7 @@ use feed::{FeedStash, subject_input};
 use mcp::ReactionProposal;
 use paging::MessageScroll;
 use render_env::RenderEnv;
+use side_thread_list::SideThreadList;
 use shared::SharedState;
 
 pub const MEMBERS_BUTTON: &str = "shell/islands/main/members-button";
@@ -298,7 +300,8 @@ pub struct ConversationView {
     last_channel_layout: crate::chat_settings_actions::ChannelLayout,
     side_thread_root: Option<String>,
     side_thread_width: f32,
-    side_thread_input: Option<Entity<InputState>>,
+    side_thread_composer: Option<Entity<Composer>>,
+    side_thread_list: Option<Entity<SideThreadList>>,
     side_thread_subscription: Option<Subscription>,
     older_anchor: Option<String>,
     draft: Entity<NewChatDraft>,
@@ -321,6 +324,7 @@ pub struct ConversationView {
     context_menu: Option<OpenContextMenu>,
     context_serial: u64,
     timeline_bounds: TimelineBounds,
+    side_thread_bounds: TimelineBounds,
     typing_offset: Cell<f32>,
     typing_measure: Rc<TypingMeasure>,
     typing_pulse: Entity<TypingPulse>,
@@ -984,7 +988,8 @@ impl ConversationView {
             last_channel_layout,
             side_thread_root: None,
             side_thread_width,
-            side_thread_input: None,
+            side_thread_composer: None,
+            side_thread_list: None,
             side_thread_subscription: None,
             older_anchor: None,
             draft,
@@ -1007,6 +1012,7 @@ impl ConversationView {
             context_menu: None,
             context_serial: 0,
             timeline_bounds: TimelineBounds::default(),
+            side_thread_bounds: TimelineBounds::default(),
             typing_offset: Cell::new(TYPING_BOTTOM_GAP),
             typing_measure,
             typing_pulse,
@@ -1878,8 +1884,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         self.side_thread_root = Some(root_id);
-        let input = self.ensure_side_thread_input(window, cx);
-        input.update(cx, |input, cx| input.focus(window, cx));
+        let composer = self.ensure_side_thread_composer(window, cx);
+        let conversation_id = self.conversation_id();
+        composer.update(cx, |composer, cx| {
+            if let Some(conversation_id) = conversation_id.as_deref() {
+                composer.set_conversation(conversation_id, window, cx);
+            }
+            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+            composer.focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -1888,49 +1901,69 @@ impl ConversationView {
         cx.notify();
     }
 
-    fn ensure_side_thread_input(
+    fn ensure_side_thread_composer(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some(input) = &self.side_thread_input {
-            return input.clone();
+    ) -> Entity<Composer> {
+        if let Some(composer) = &self.side_thread_composer {
+            return composer.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Reply in thread..."));
-        let subscription = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
-            if matches!(
-                event,
-                gpui_kit::component::input::InputEvent::PressEnter { shift: false, .. }
-            ) {
-                let text = input.read(cx).value().to_string();
-                let trimmed = text.trim().to_owned();
-                if !trimmed.is_empty()
-                    && let Some(root_id) = this.side_thread_root.clone()
-                {
-                    input.update(cx, |input, cx| input.set_value("", window, cx));
-                    let outgoing = crate::views::composer::Outgoing {
-                        draft: teams_core::Draft::plain(&trimmed),
-                        subject: None,
-                        mentions: Vec::new(),
-                        reply: None,
-                        edit: None,
-                        images: Vec::new(),
-                        files: Vec::new(),
-                        link_preview: None,
-                        importance: store::MessageImportance::Normal,
-                        banner: None,
-                    };
-                    let id = format!(
-                        "side-thread-{}",
-                        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
-                    );
-                    this.send_as(id, outgoing, Some(root_id), window, cx);
+        let composer = cx.new(|cx| Composer::new(self.app.clone(), window, cx).inline());
+        let conversation_id = self.conversation_id();
+        composer.update(cx, |composer, cx| {
+            if let Some(conversation_id) = conversation_id.as_deref() {
+                composer.set_conversation(conversation_id, window, cx);
+            }
+            composer.set_placeholder(&tr("composer.reply_in_thread"), window, cx);
+        });
+        let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
+            match event {
+                ComposerEvent::Submit(outgoing) => {
+                    if let Some(root_id) = this.side_thread_root.clone() {
+                        let id = format!(
+                            "side-thread-{}",
+                            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+                        );
+                        this.send_as(id, (**outgoing).clone(), Some(root_id), window, cx);
+                    }
                 }
+                ComposerEvent::Typing(active) => {
+                    this.send_typing_in(this.side_thread_root.clone(), *active, cx);
+                }
+                ComposerEvent::FocusMessages => window.focus(&this.focus_handle, cx),
+                _ => {}
             }
         });
         self.side_thread_subscription = Some(subscription);
-        self.side_thread_input = Some(input.clone());
-        input
+        self.side_thread_composer = Some(composer.clone());
+        composer
+    }
+
+    /// The Thread pane's list is its own view: it reads this conversation when it draws, not while
+    /// this one is rendering (which would re-enter the entity).
+    fn ensure_side_thread_list(
+        &mut self,
+        root_id: &str,
+        conversation_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Entity<SideThreadList> {
+        if let Some(list) = &self.side_thread_list
+            && list.read(cx).is_for(root_id, conversation_id)
+        {
+            return list.clone();
+        }
+        let (view, app) = (cx.weak_entity(), self.app.clone());
+        let list = cx.new(|_| {
+            SideThreadList::new(
+                view,
+                app,
+                root_id.to_owned(),
+                conversation_id.to_owned(),
+            )
+        });
+        self.side_thread_list = Some(list.clone());
+        list
     }
 
     fn render_side_thread_pane(
@@ -1939,75 +1972,13 @@ impl ConversationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let input = self.ensure_side_thread_input(window, cx);
+        let composer = self.ensure_side_thread_composer(window, cx);
         let Some(conversation_id) = self.current.as_ref().map(|c| match &c.selection {
             Selection::Chat(id) | Selection::Channel(id) => id.clone(),
         }) else {
             return div().into_any_element();
         };
-        let records = self
-            .app
-            .read(cx)
-            .store
-            .messages(&conversation_id, None, 500)
-            .unwrap_or_default();
-        let context = self.complete_context(&records, cx);
-        let thread_rows = crate::rows::thread_rows(&records, root_id, &context);
-        let compact = false;
-
-        let mut list = v_flex()
-            .id("side-thread-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .py(px(8.));
-        for (i, row) in thread_rows.iter().enumerate() {
-            match row {
-                Row::Message(msg) => {
-                    let actions = super::message_row::RowActions {
-                        select: None,
-                        bot: None,
-                        delivery: super::message_row::DeliveryActions {
-                            retry: None,
-                            delete: None,
-                            send_now: None,
-                        },
-                        reply: None,
-                        open_context: None,
-                        right_press: self.right_press.clone(),
-                        context_menu: None,
-                        hovered: None,
-                        menu: None,
-                        scheduled_menu: None,
-                        react: None,
-                        reaction_controls: None,
-                        add_reaction: None,
-                        files: None,
-                        open_image: None,
-                        highlighted: false,
-                        saved: false,
-                        pinned: false,
-                        translation: None,
-                        timeline: self.timeline_bounds.clone(),
-                        agent_run: None,
-                        call: super::call_card::CallActions::none(),
-                        reaction_proposal: None,
-                        undo_delete: None,
-                        compact,
-                        appear: None,
-                    };
-                    let directory = &self.app.read(cx).directory;
-                    list = list.child(render_message_row(
-                        msg,
-                        10_000 + i,
-                        actions,
-                        directory,
-                        cx,
-                    ));
-                }
-                _ => {}
-            }
-        }
+        let list = self.ensure_side_thread_list(root_id, &conversation_id, cx);
 
         v_flex()
             .w(px(self.side_thread_width))
@@ -2050,25 +2021,22 @@ impl ConversationView {
                             })),
                     ),
             )
-            .child(list)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(record_bounds(&self.side_thread_bounds, px(0.)))
+                    .child(list),
+            )
             .child(
                 div()
                     .flex_none()
                     .p(px(10.))
                     .border_t_1()
                     .border_color(theme::border())
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(6.))
-                            .rounded(px(8.))
-                            .bg(theme::surface_raised())
-                            .child(
-                                gpui_kit::component::input::Input::new(&input)
-                                    .appearance(false)
-                                    .bordered(false),
-                            ),
-                    ),
+                    .child(composer),
             )
             .into_any_element()
     }
