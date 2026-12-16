@@ -104,7 +104,8 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT k.conversation_id, k.message_id, m.sender_name, m.created_at,
-                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS})
+                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS}),
+                    m.reply_to_id
              FROM message_search
              JOIN search_keys k ON k.id = message_search.rowid
              JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
@@ -126,6 +127,7 @@ impl Store {
                     sender_name: row.get(2)?,
                     created_at: from_millis(row.get(3)?),
                     snippet: row.get(4)?,
+                    reply_to_id: row.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -145,7 +147,8 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT k.conversation_id, k.message_id, m.sender_name, m.created_at,
-                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS})
+                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS}),
+                    m.reply_to_id
              FROM message_search
              JOIN search_keys k ON k.id = message_search.rowid
              JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
@@ -169,6 +172,7 @@ impl Store {
                         sender_name: row.get(2)?,
                         created_at: from_millis(row.get(3)?),
                         snippet: row.get(4)?,
+                        reply_to_id: row.get(5)?,
                     })
                 },
             )?

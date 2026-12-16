@@ -1367,6 +1367,26 @@ fn html_message(
 }
 
 #[test]
+fn search_hits_carry_the_thread_root_for_replies() {
+    let store = Store::open_in_memory().unwrap();
+    let reply = MessageRecord {
+        reply_to_id: Some("root1".to_owned()),
+        ..html_message("c1", "m2", 2, "Bob Sample", "<p>budget reply</p>")
+    };
+    store
+        .upsert_messages(&[
+            html_message("c1", "root1", 1, "Ada Example", "<p>budget root</p>"),
+            reply,
+        ])
+        .unwrap();
+    let hits = store.search_messages("budget", None, 10).unwrap();
+    let reply_hit = hits.iter().find(|hit| hit.message_id == "m2").unwrap();
+    assert_eq!(reply_hit.reply_to_id.as_deref(), Some("root1"));
+    let root_hit = hits.iter().find(|hit| hit.message_id == "root1").unwrap();
+    assert_eq!(root_hit.reply_to_id, None);
+}
+
+#[test]
 fn fts5_is_available_and_matches_prefixes_with_highlights() {
     let store = Store::open_in_memory().unwrap();
     store

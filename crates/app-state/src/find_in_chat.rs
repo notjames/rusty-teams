@@ -492,6 +492,7 @@ mod tests {
             sender_name: Some("Lea".into()),
             created_at: Utc.with_ymd_and_hms(2026, 10, 17, 9, 0, 0).unwrap(),
             snippet: format!("access is {HIGHLIGHT_START}ready{HIGHLIGHT_END} now"),
+            reply_to_id: None,
         };
         let found = from_local(&search_hit, None, None);
         assert_eq!(found.text, "access is ready now");

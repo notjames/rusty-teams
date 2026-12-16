@@ -99,7 +99,7 @@ pub fn message_results(
                 jump: MessageJump {
                     selection,
                     message_id: hit.message_id,
-                    root_message_id: None,
+                    root_message_id: hit.reply_to_id,
                 },
                 author: hit
                     .sender_name
