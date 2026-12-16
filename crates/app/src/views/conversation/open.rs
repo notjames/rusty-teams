@@ -537,6 +537,7 @@ impl ConversationView {
             .iter()
             .position(|row| row.key() == row_key);
         if let Some(index) = index {
+            self.feed_at_top = false;
             self.scroller
                 .update(cx, |scroller, cx| scroller.scroll_to_item(index, cx));
             self.highlight(message_key, cx);
@@ -963,17 +964,32 @@ impl ConversationView {
                 changed_indices(&old_rows, &new_rows),
             )
         };
+        let highlighted_index = self.highlighted_message.as_deref().and_then(|key| {
+            self.rows.borrow().iter().position(|row| match row {
+                Row::Message(message) => message.key == key,
+                Row::Post(post) => {
+                    post.root.key == key || post.replies.iter().any(|reply| reply.key == key)
+                }
+                _ => false,
+            })
+        });
         let top_changed = splice
             .as_ref()
             .is_some_and(|splice| splice.range.start == 0);
-        let keep_top = newest_on_top && (old_rows.is_empty() || (self.feed_at_top && top_changed));
+        let keep_top = highlighted_index.is_none()
+            && newest_on_top
+            && (old_rows.is_empty() || (self.feed_at_top && top_changed));
         self.scroller.update(cx, |scroller, cx| {
+            let mut did_reset = false;
             if let Some(splice) = splice
                 && !scroller.splice(splice.range, splice.count, cx)
             {
                 scroller.reset(new_len, cx);
+                did_reset = true;
             }
-            if keep_top {
+            if did_reset && let Some(index) = highlighted_index {
+                scroller.scroll_to_item(index, cx);
+            } else if keep_top {
                 scroller.scroll_to_item(0, cx);
             } else if let Some(index) = older_anchor {
                 scroller.scroll_to_item(index, cx);
