@@ -84,7 +84,9 @@ fn match_expression(query: &str) -> Option<String> {
             break;
         }
         let (column, text) = if let Some(after_prefix) = rest.strip_prefix(SENDER_FILTER) {
-            if let Some(after_quote) = after_prefix.strip_prefix('"') {
+            let after_space = after_prefix.trim_start();
+            let after_at = after_space.strip_prefix('@').unwrap_or(after_space);
+            if let Some(after_quote) = after_at.strip_prefix('"') {
                 let (quoted, remaining) = match after_quote.find('"') {
                     Some(end) => (&after_quote[..end], &after_quote[end + 1..]),
                     None => (after_quote, ""),
@@ -92,11 +94,11 @@ fn match_expression(query: &str) -> Option<String> {
                 rest = remaining;
                 ("sender : ", quoted)
             } else {
-                let end = after_prefix
+                let end = after_at
                     .find(char::is_whitespace)
-                    .unwrap_or(after_prefix.len());
-                rest = &after_prefix[end..];
-                ("sender : ", &after_prefix[..end])
+                    .unwrap_or(after_at.len());
+                rest = &after_at[end..];
+                ("sender : ", &after_at[..end])
             }
         } else {
             let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
@@ -246,6 +248,14 @@ mod tests {
         assert_eq!(
             match_expression("from:\"Ada Lovelace\" report").unwrap(),
             "sender : \"Ada Lovelace\"* \"report\"*"
+        );
+        assert_eq!(
+            match_expression("from: \"Ada Lovelace\" report").unwrap(),
+            "sender : \"Ada Lovelace\"* \"report\"*"
+        );
+        assert_eq!(
+            match_expression("from: @Ada report").unwrap(),
+            "sender : \"Ada\"* \"report\"*"
         );
         assert_eq!(
             match_expression("from:\"Ada Love").unwrap(),
