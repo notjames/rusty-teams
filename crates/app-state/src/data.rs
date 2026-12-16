@@ -184,6 +184,11 @@ impl Directory {
         self.images_requested.remove(key);
     }
 
+    pub fn clear_image_failed(&mut self, key: &str) {
+        self.images_failed.remove(key);
+        self.images_requested.remove(key);
+    }
+
     pub fn set_image(&mut self, key: &str, path: &Path) {
         let size = image::image_dimensions(path).ok();
         self.images.insert(
