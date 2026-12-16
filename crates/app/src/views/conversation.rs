@@ -1920,7 +1920,9 @@ impl ConversationView {
         let subscription = cx.subscribe_in(&composer, window, |this, _, event, window, cx| {
             match event {
                 ComposerEvent::Submit(outgoing) => {
-                    if let Some(root_id) = this.side_thread_root.clone() {
+                    if outgoing.edit.is_some() {
+                        this.send_edit((**outgoing).clone(), window, cx);
+                    } else if let Some(root_id) = this.side_thread_root.clone() {
                         let id = format!(
                             "side-thread-{}",
                             chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)

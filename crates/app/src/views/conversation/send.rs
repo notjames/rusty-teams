@@ -115,6 +115,14 @@ impl ConversationView {
                 .unwrap_or_else(|| record.message_id.clone());
             if self.channel_layout(cx) == crate::chat_settings_actions::ChannelLayout::Threads {
                 self.open_side_thread(root_id, window, cx);
+                let composer = self.ensure_side_thread_composer(window, cx);
+                composer.update(cx, |composer, cx| {
+                    if composer.is_editing() {
+                        composer.cancel_edit(window, cx);
+                    }
+                    composer.set_reply(Some(preview), cx);
+                    composer.focus(window, cx);
+                });
                 return;
             }
             self.open_reply_editor(root_id, Some(preview), window, cx);
@@ -138,9 +146,15 @@ impl ConversationView {
         cx: &mut Context<Self>,
     ) {
         let composer = if self.in_feed() {
-            self.reply_composer
-                .clone()
-                .filter(|_| self.reply_root.is_some())
+            if self.channel_layout(cx) == crate::chat_settings_actions::ChannelLayout::Threads {
+                self.side_thread_composer
+                    .clone()
+                    .filter(|_| self.side_thread_root.is_some())
+            } else {
+                self.reply_composer
+                    .clone()
+                    .filter(|_| self.reply_root.is_some())
+            }
         } else {
             Some(self.composer.clone())
         };
@@ -685,7 +699,10 @@ impl ConversationView {
             scheduled: None,
             post,
         };
-        let mentions = if in_chat || self.pinned_thread.is_some() {
+        let in_side_thread = self.side_thread_root.as_deref().is_some_and(|root_id| {
+            record.message_id == root_id || record.reply_to_id.as_deref() == Some(root_id)
+        });
+        let mentions = if in_chat || self.pinned_thread.is_some() || in_side_thread {
             teams_core::user_mention_inputs(&record)
         } else {
             Vec::new()
@@ -702,6 +719,11 @@ impl ConversationView {
             link_preview: None,
             importance: Default::default(),
         };
+        if in_side_thread {
+            let composer = self.ensure_side_thread_composer(window, cx);
+            composer.update(cx, |composer, cx| composer.begin_edit(draft, window, cx));
+            return;
+        }
         self.show_main_composer(cx);
         self.composer
             .update(cx, |composer, cx| composer.begin_edit(draft, window, cx));
