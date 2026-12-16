@@ -4,7 +4,8 @@ use std::time::Duration;
 use calling::video_frame::{VideoHub, VideoKey};
 use calling::video_layout::VideoRouter;
 use calling::video_pattern::{PatternKind, spawn_pattern};
-use calling::video_receive::{VideoCounters, spawn_video_pump};
+use calling::timeline::Timeline;
+use calling::video_receive::{ScreenRecovery, VideoCounters, spawn_video_pump};
 use calling::video_send::LocalSink;
 use calling::{CallUpdate, devices::shared_factory};
 use libwebrtc::peer_connection_factory::native::PeerConnectionFactoryExt;
@@ -111,6 +112,8 @@ async fn a_generated_h264_stream_survives_the_pipeline_to_bgra_pictures() {
         router,
         hub.clone(),
         counters.clone(),
+        Timeline::new(false),
+        ScreenRecovery::default(),
     );
 
     let mut pictures = 0;
