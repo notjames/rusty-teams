@@ -340,7 +340,7 @@ jobs:
           done
 
       - uses: softprops/action-gh-release@v3
-        if: steps.package.outputs.publish == 'true'
+        if: steps.package.outputs.publish == 'true' && steps.package.outputs.complete == 'true'
         with:
           files: release/*
           body_path: ${{ runner.temp }}/notes.md
@@ -349,5 +349,5 @@ jobs:
       - name: Fail when an asset is missing
         if: always() && !cancelled() && steps.package.outputs.complete != 'true'
         run: |
-          echo "Published the assets that were built. Still missing: ${{ steps.package.outputs.missing }}"
+          echo "Skipped publishing incomplete release. Missing: ${{ steps.package.outputs.missing }}"
           exit 1
