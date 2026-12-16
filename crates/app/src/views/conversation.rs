@@ -2346,7 +2346,7 @@ impl Render for ConversationView {
         })
         .with_list_style(StyleRefinement::default().pb(px(if typing_line.is_some() {
             TYPING_TOP_GAP + TYPING_BUBBLE_HEIGHT + TYPING_BOTTOM_GAP
-        } else if in_feed {
+        } else if in_feed && newest_on_top {
             0.
         } else {
             COMPOSER_TOP_GAP
