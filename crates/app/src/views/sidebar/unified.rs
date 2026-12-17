@@ -23,9 +23,15 @@ const COMPACT_ROW_HEIGHT: f32 = 28.;
 const SECTION_HEADER_HEIGHT: f32 = 26.;
 const COMPACT_AVATAR_SIZE: f32 = 20.;
 
+struct UnifiedTeam {
+    team_id: String,
+    team_name: String,
+    unread: bool,
+    channels: Vec<UnifiedChannel>,
+}
+
 struct UnifiedChannel {
     channel: ChannelRecord,
-    team_name: String,
     pinned: bool,
     unread: bool,
     notifications: ChannelNotifications,
@@ -48,7 +54,7 @@ impl SidebarView {
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
 
-        let (selected, menu_context, channels, dms, meetings, done_list) = {
+        let (selected, menu_context, teams, dms, meetings, done_list) = {
             let state = self.state.read(cx);
             let selected = state
                 .selection
@@ -62,20 +68,36 @@ impl SidebarView {
                 .iter()
                 .map(String::as_str)
                 .collect();
-            let mut channels: Vec<UnifiedChannel> = Vec::new();
+            let mut teams: Vec<UnifiedTeam> = Vec::new();
             for entry in &state.sidebar.teams {
-                collect_team_channels(entry, &pinned_set, query, false, &mut channels);
+                let mut team_channels = Vec::new();
+                collect_team_channels(entry, &pinned_set, query, false, &mut team_channels);
+                if team_channels.is_empty() {
+                    continue;
+                }
+                team_channels.sort_by(|a, b| {
+                    b.pinned
+                        .cmp(&a.pinned)
+                        .then_with(|| b.unread.cmp(&a.unread))
+                        .then_with(|| {
+                            a.channel
+                                .name
+                                .to_lowercase()
+                                .cmp(&b.channel.name.to_lowercase())
+                        })
+                });
+                let unread = team_channels.iter().any(|c| c.unread);
+                teams.push(UnifiedTeam {
+                    team_id: entry.team.id.clone(),
+                    team_name: entry.team.name.clone(),
+                    unread,
+                    channels: team_channels,
+                });
             }
-            channels.sort_by(|a, b| {
-                b.pinned
-                    .cmp(&a.pinned)
-                    .then_with(|| b.unread.cmp(&a.unread))
-                    .then_with(|| {
-                        a.channel
-                            .name
-                            .to_lowercase()
-                            .cmp(&b.channel.name.to_lowercase())
-                    })
+            teams.sort_by(|a, b| {
+                b.unread
+                    .cmp(&a.unread)
+                    .then_with(|| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()))
             });
 
             let mut dms: Vec<ChatRecord> = Vec::new();
@@ -134,26 +156,34 @@ impl SidebarView {
             sort_chats(&mut dms);
             sort_chats(&mut meetings);
             sort_chats(&mut done_list);
-            (selected, menu_context, channels, dms, meetings, done_list)
+            (selected, menu_context, teams, dms, meetings, done_list)
         };
 
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
 
-        // 1. Teams Channels section (always above the filter buttons)
+        // 1. Teams Channels section (hierarchical: Team -> Channels, always above filter pills)
+        let total_channels: usize = teams.iter().map(|t| t.channels.len()).sum();
         list = list.child(self.unified_section_header(
             "channels",
             "Teams Channels",
-            channels.len(),
+            total_channels,
             cx,
         ));
         if !self.collapsed_unified.contains("channels") {
-            if channels.is_empty() {
+            if teams.is_empty() {
                 list = list.child(empty_hint("No matching channels"));
             } else {
-                for ch in &channels {
-                    let is_sel = selected == Some(Selection::Channel(ch.channel.id.clone()));
-                    list = list.child(self.unified_channel_row(ch, is_sel, "chan"));
+                for team in &teams {
+                    let expanded = searching || !self.collapsed_teams.contains(&team.team_id);
+                    list = list.child(self.unified_team_header(team, expanded, cx));
+                    if !expanded {
+                        continue;
+                    }
+                    for ch in &team.channels {
+                        let is_sel = selected == Some(Selection::Channel(ch.channel.id.clone()));
+                        list = list.child(self.unified_channel_row(ch, is_sel, "chan"));
+                    }
                 }
             }
         }
@@ -630,6 +660,58 @@ impl SidebarView {
             .into_any_element()
     }
 
+    fn unified_team_header(
+        &self,
+        team: &UnifiedTeam,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chevron = if expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let toggle_id = team.team_id.clone();
+        h_flex()
+            .id(SharedString::from(format!("unified-team-{}", team.team_id)))
+            .h(px(COMPACT_ROW_HEIGHT))
+            .mx(px(8.))
+            .px(px(6.))
+            .gap(px(6.))
+            .items_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover(|row| row.bg(theme::popup_hover()))
+            .child(icon(chevron, 12., theme::text_muted()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(13.))
+                    .font_weight(if team.unread {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if team.unread {
+                        theme::text()
+                    } else {
+                        theme::text_soft()
+                    })
+                    .child(team.team_name.clone()),
+            )
+            .when(team.unread && !expanded, |row| row.child(unread_dot()))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.collapsed_teams.remove(&toggle_id) {
+                    this.collapsed_teams.insert(toggle_id.clone());
+                }
+                super::save_collapsed_teams(&this.state.read(cx).store, &this.collapsed_teams);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
     fn unified_channel_row(
         &self,
         item: &UnifiedChannel,
@@ -660,7 +742,8 @@ impl SidebarView {
             )))
             .h(px(COMPACT_ROW_HEIGHT))
             .mx(px(8.))
-            .px(px(8.))
+            .pl(px(22.))
+            .pr(px(8.))
             .gap(px(6.))
             .items_center()
             .rounded(px(6.))
@@ -691,15 +774,6 @@ impl SidebarView {
                     .font_weight(weight)
                     .text_color(text_color)
                     .child(item.channel.name.clone()),
-            )
-            .child(
-                div()
-                    .max_w(px(90.))
-                    .flex_none()
-                    .truncate()
-                    .text_size(px(11.))
-                    .text_color(theme::text_faint())
-                    .child(item.team_name.clone()),
             )
             .when(item.unread, |row| row.child(unread_dot()))
             .on_click(move |_, _, cx| {
@@ -865,7 +939,6 @@ fn collect_team_channels(
         }
         out.push(UnifiedChannel {
             channel: channel.clone(),
-            team_name: entry.team.name.clone(),
             pinned: pinned_set.contains(channel.id.as_str()),
             unread,
             notifications: entry.channel_notifications(&channel.id),
