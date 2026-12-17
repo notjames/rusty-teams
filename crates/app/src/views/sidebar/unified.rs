@@ -88,13 +88,13 @@ impl SidebarView {
                     continue;
                 }
                 let is_done = self.done_chats.contains(&chat.id);
-                if show_done {
-                    if is_done {
+                if is_done {
+                    if !only_unread || chat.unread {
                         done_list.push(chat.clone());
                     }
                     continue;
                 }
-                if is_done {
+                if show_done {
                     continue;
                 }
                 if only_unread && !chat.unread {
@@ -169,29 +169,16 @@ impl SidebarView {
         );
 
         if show_done {
-            list = list.child(self.unified_section_header(
-                "done",
-                "DONE (LOCAL)",
-                done_list.len(),
+            list = list.child(self.unified_archive_section(
+                &done_list,
+                &selected,
+                &menu_context,
+                &sidebar_entity,
+                true,
+                searching || only_unread,
+                false,
                 cx,
             ));
-            if !self.collapsed_unified.contains("done") {
-                if done_list.is_empty() {
-                    list = list.child(empty_hint("No locally hidden chats"));
-                } else {
-                    for chat in &done_list {
-                        let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
-                        list = list.child(self.unified_chat_row(
-                            chat,
-                            &self.state.read(cx).directory,
-                            &menu_context,
-                            is_sel,
-                            &sidebar_entity,
-                            "done",
-                        ));
-                    }
-                }
-            }
         } else {
             // 3. DIRECT MESSAGES section (sorted & date-folded like the standard sidebar)
             if !only_meetings {
@@ -303,6 +290,20 @@ impl SidebarView {
                     }
                 }
             }
+            // 5. ARCHIVE section under a divider line (collapsed by default, date-folded)
+            if !done_list.is_empty() {
+                let archive_expanded = searching || !self.collapsed_unified.contains("archive");
+                list = list.child(self.unified_archive_section(
+                    &done_list,
+                    &selected,
+                    &menu_context,
+                    &sidebar_entity,
+                    archive_expanded,
+                    searching || only_unread,
+                    true,
+                    cx,
+                ));
+            }
         }
 
         div()
@@ -314,6 +315,99 @@ impl SidebarView {
             .track_scroll(&self.chats_scroll)
             .child(list)
             .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unified_archive_section(
+        &self,
+        archived: &[ChatRecord],
+        selected: &Option<Selection>,
+        menu_context: &MenuContext,
+        sidebar_entity: &Entity<Self>,
+        expanded: bool,
+        force_expand: bool,
+        with_divider: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut section = v_flex().w_full().gap(px(1.));
+        if with_divider {
+            section = section
+                .mt(px(10.))
+                .pt(px(4.))
+                .border_t_1()
+                .border_color(theme::border());
+        }
+        section = section.child(self.unified_section_header_state(
+            "archive",
+            "ARCHIVE",
+            archived.len(),
+            expanded,
+            cx,
+        ));
+        if expanded {
+            if archived.is_empty() {
+                section = section.child(empty_hint("No archived chats"));
+            } else {
+                let now = Utc::now();
+                let window = if self.date_group_window == DateGroupWindow::Off {
+                    DateGroupWindow::ThisMonth
+                } else {
+                    self.date_group_window
+                };
+                for year in group_chats_by_year_month(archived, now, window) {
+                    let year_key = format!("archive-{}", year.key);
+                    let year_expanded = force_expand
+                        || self
+                            .date_group_overrides
+                            .get(&year_key)
+                            .copied()
+                            .unwrap_or(year.default_expanded);
+                    section = section.child(self.date_group_header(
+                        year_key,
+                        year.label,
+                        year_expanded,
+                        year.unread_chats,
+                        false,
+                        cx,
+                    ));
+                    if !year_expanded {
+                        continue;
+                    }
+                    for month in year.months {
+                        let month_key = format!("archive-{}", month.key);
+                        let month_expanded = force_expand
+                            || self
+                                .date_group_overrides
+                                .get(&month_key)
+                                .copied()
+                                .unwrap_or(month.default_expanded);
+                        section = section.child(self.date_group_header(
+                            month_key,
+                            month.label.to_owned(),
+                            month_expanded,
+                            month.unread_chats,
+                            true,
+                            cx,
+                        ));
+                        if !month_expanded {
+                            continue;
+                        }
+                        for chat in &month.chats {
+                            let is_sel = *selected == Some(Selection::Chat(chat.id.clone()));
+                            section = section.child(self.unified_chat_row(
+                                chat,
+                                &self.state.read(cx).directory,
+                                menu_context,
+                                is_sel,
+                                sidebar_entity,
+                                "arch",
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        section.into_any_element()
     }
 
     fn unified_section_header(
@@ -555,9 +649,9 @@ impl SidebarView {
             })
             .context_menu(move |popup, window, cx| {
                 let label = if is_done {
-                    "Move back to Inbox (local)"
+                    "Unarchive (move to Inbox)"
                 } else {
-                    "Mark done (hide locally)"
+                    "Archive (local)"
                 };
                 let glyph = if is_done {
                     IconName::Eye

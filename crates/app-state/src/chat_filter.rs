@@ -73,7 +73,7 @@ impl ChatFilterPill {
             ChatFilterPill::Groups => "Groups".to_owned(),
             ChatFilterPill::Meetings => app_base::ui_locale::tr("sidebar.pill.meetings"),
             ChatFilterPill::Muted => app_base::ui_locale::tr("sidebar.pill.muted"),
-            ChatFilterPill::Done => "Done".to_owned(),
+            ChatFilterPill::Done => "Archive".to_owned(),
         }
     }
 

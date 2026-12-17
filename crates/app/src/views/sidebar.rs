@@ -548,7 +548,7 @@ impl SidebarView {
             channels_scroll: ScrollHandle::new(),
             chat_filter,
             done_chats,
-            collapsed_unified: HashSet::from(["meetings"]),
+            collapsed_unified: HashSet::from(["meetings", "archive"]),
             unread_first,
             sort_favorites_by_recent,
             date_group_window,
@@ -1491,9 +1491,9 @@ impl SidebarView {
                 let is_done = self.done_chats.contains(&done_chat_id);
                 move |popup, window, cx| {
                     let label = if is_done {
-                        "Move back to Inbox (local)"
+                        "Unarchive (move to Inbox)"
                     } else {
-                        "Mark done (hide locally)"
+                        "Archive (local)"
                     };
                     let glyph = if is_done {
                         IconName::Eye
