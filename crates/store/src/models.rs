@@ -329,6 +329,8 @@ pub struct SearchHit {
     pub sender_name: Option<String>,
     pub created_at: DateTime<Utc>,
     pub snippet: String,
+    /// The thread root for a channel reply, so a jump can open its Thread pane.
+    pub reply_to_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1003,6 +1003,12 @@ impl AppState {
         self.request_images_by(images, data::fetch_image, cx);
     }
 
+    pub fn retry_image(&mut self, image: ImageRef, cx: &mut Context<Self>) {
+        self.directory.clear_image_failed(&image.url);
+        self.changed(cx);
+        self.request_images(vec![image], cx);
+    }
+
     /// Whether public card pictures come from the engine: only with an image folder, as the view draws
     /// them from a file. Otherwise, and once a download failed, the view loads them itself.
     pub fn loads_public_images(&self) -> bool {
@@ -1097,6 +1103,9 @@ impl AppState {
                                 .and_then(|rest| rest.split('/').next())
                                 .unwrap_or_default();
                             log::warn!("image from {host} not loaded: {failure}");
+                            app_base::diagnostics::record(format!(
+                                "image from {host} not loaded: {failure}"
+                            ));
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // A failed public picture now loads in the view in another box: measure again.
@@ -1751,9 +1760,23 @@ impl AppState {
         cx.notify();
     }
 
-    /// Opens a Teams channel link in the app when the channel is already in the sidebar.
+    /// Opens a Teams message or channel link in the app when the conversation is known.
     /// Returns false for anything else, so the caller can hand the link to the browser.
     pub fn open_channel_link(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        if let Some(target) = teams_core::parse_message_link(text)
+            && let Some(selection) =
+                selection_for_or_store(&self.sidebar, &self.store, &target.conversation_id)
+        {
+            self.jump_to(
+                MessageJump {
+                    selection,
+                    message_id: target.message_id,
+                    root_message_id: target.parent_message_id,
+                },
+                cx,
+            );
+            return true;
+        }
         let Some(channel_id) = parse_channel_link(text) else {
             return false;
         };

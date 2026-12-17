@@ -182,7 +182,8 @@ pub use markdown::{card_markdown_to_html, escape_html, markdown_to_html, plain_t
 pub use markdown_preview::{PreviewPart, markdown_preview, preview_image_url};
 pub use meeting_join::{
     MeetingCode, MeetingLink, ThreadMeeting, find_meeting_link, meeting_code_from_id,
-    meeting_link_in_html, parse_channel_link, parse_meeting_link,
+    MessageLinkTarget, meeting_link_in_html, parse_channel_link, parse_meeting_link,
+    parse_message_link,
 };
 pub use mentions::{MentionInput, apply_mentions, plain_mention_spans};
 pub use message_link::{
