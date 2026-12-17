@@ -47,14 +47,16 @@ pub enum ChatFilterPill {
     Groups,
     Meetings,
     Muted,
+    Done,
 }
 
 impl ChatFilterPill {
-    pub const PRIMARY: [ChatFilterPill; 4] = [
+    pub const PRIMARY: [ChatFilterPill; 5] = [
         ChatFilterPill::Unread,
         ChatFilterPill::Direct,
         ChatFilterPill::Groups,
         ChatFilterPill::Meetings,
+        ChatFilterPill::Done,
     ];
     pub const OVERFLOW: [ChatFilterPill; 3] = [
         ChatFilterPill::Chats,
@@ -71,6 +73,7 @@ impl ChatFilterPill {
             ChatFilterPill::Groups => "Groups".to_owned(),
             ChatFilterPill::Meetings => app_base::ui_locale::tr("sidebar.pill.meetings"),
             ChatFilterPill::Muted => app_base::ui_locale::tr("sidebar.pill.muted"),
+            ChatFilterPill::Done => "Done".to_owned(),
         }
     }
 
@@ -90,7 +93,10 @@ impl ChatFilterPill {
             ChatFilterPill::Muted => Some(ChatFilterPill::Mentions),
             ChatFilterPill::Chats => Some(ChatFilterPill::Meetings),
             ChatFilterPill::Meetings => Some(ChatFilterPill::Chats),
-            ChatFilterPill::Unread | ChatFilterPill::Direct | ChatFilterPill::Groups => None,
+            ChatFilterPill::Unread
+            | ChatFilterPill::Direct
+            | ChatFilterPill::Groups
+            | ChatFilterPill::Done => None,
         }
     }
 
@@ -104,6 +110,7 @@ impl ChatFilterPill {
             ChatFilterPill::Groups => !meeting && !crate::data::is_one_on_one(chat),
             ChatFilterPill::Meetings => meeting,
             ChatFilterPill::Muted => chat.muted,
+            ChatFilterPill::Done => true,
         }
     }
 }

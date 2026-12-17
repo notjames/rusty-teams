@@ -397,6 +397,7 @@ pub struct SidebarView {
     section_ids: RefCell<Vec<String>>,
     channels_scroll: ScrollHandle,
     chat_filter: ChatFilter,
+    done_chats: HashSet<String>,
     unread_first: bool,
     sort_favorites_by_recent: bool,
     date_group_window: DateGroupWindow,
@@ -508,6 +509,7 @@ impl SidebarView {
         };
         let collapsed_teams = load_collapsed_teams(&state.read(cx).store);
         let chat_filter = load_chat_filter(&state.read(cx).store);
+        let done_chats = load_done_chats(&state.read(cx).store);
         let channel_filter = crate::channel_filter::ChannelFilter {
             unread_only: load_channel_unread_only(&state.read(cx).store),
             ..Default::default()
@@ -543,6 +545,7 @@ impl SidebarView {
             section_ids: RefCell::new(Vec::new()),
             channels_scroll: ScrollHandle::new(),
             chat_filter,
+            done_chats,
             unread_first,
             sort_favorites_by_recent,
             date_group_window,
@@ -1273,6 +1276,7 @@ impl SidebarView {
         proposal_agent: Option<&'static str>,
         directory: &Directory,
         menu: &MenuContext,
+        sidebar: &Entity<Self>,
     ) -> AnyElement {
         let ring = if selected {
             theme::surface_raised()
@@ -1478,10 +1482,45 @@ impl SidebarView {
                 let selection = Selection::Chat(chat_id.clone());
                 state.update(cx, |state, cx| state.select(selection, cx));
             })
-            .context_menu(move |popup, window, cx| {
-                chat_menu(popup, window, cx, &menu_context, &target)
+            .context_menu({
+                let sidebar = sidebar.clone();
+                let done_chat_id = target.id.clone();
+                let is_done = self.done_chats.contains(&done_chat_id);
+                move |popup, window, cx| {
+                    let label = if is_done {
+                        "Move back to Inbox (local)"
+                    } else {
+                        "Mark done (hide locally)"
+                    };
+                    let glyph = if is_done {
+                        IconName::Eye
+                    } else {
+                        IconName::Check
+                    };
+                    let sidebar = sidebar.clone();
+                    let done_chat_id = done_chat_id.clone();
+                    chat_menu(popup, window, cx, &menu_context, &target)
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(label)
+                                .icon(menu_icon(glyph))
+                                .on_click(move |_, _, cx| {
+                                    sidebar.update(cx, |this, cx| {
+                                        this.toggle_done_chat(&done_chat_id, cx);
+                                    });
+                                }),
+                        )
+                }
             })
             .into_any_element()
+    }
+
+    fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if !self.done_chats.remove(chat_id) {
+            self.done_chats.insert(chat_id.to_owned());
+        }
+        save_done_chats(&self.state.read(cx).store, &self.done_chats);
+        cx.notify();
     }
 
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -1490,8 +1529,32 @@ impl SidebarView {
             let state = self.state.read(cx);
             let now = Utc::now();
             let offset = app_base::format::Zone::Local;
+            let show_done = self
+                .chat_filter
+                .has(crate::chat_filter::ChatFilterPill::Done);
+            let show_meetings = self
+                .chat_filter
+                .has(crate::chat_filter::ChatFilterPill::Meetings);
+            let searching = !self.chat_filter.text.trim().is_empty();
+            let inbox_chats: Vec<store::ChatRecord> = state
+                .sidebar
+                .chats
+                .iter()
+                .filter(|chat| {
+                    let is_done = self.done_chats.contains(&chat.id);
+                    if show_done {
+                        is_done
+                    } else {
+                        !is_done
+                            && (show_meetings
+                                || searching
+                                || !chat.kind.eq_ignore_ascii_case("meeting"))
+                    }
+                })
+                .cloned()
+                .collect();
             let input = SectionInput {
-                chats: &state.sidebar.chats,
+                chats: &inbox_chats,
                 directory: &state.directory,
                 collapsed: &state.collapsed,
                 expanded_lists: &state.expanded_lists,
@@ -1499,7 +1562,6 @@ impl SidebarView {
                 now,
                 offset,
             };
-            let searching = !self.chat_filter.text.trim().is_empty();
             let mut sections = if self.chat_filter.is_active() {
                 let mentioned = self.mentioned_chats(cx);
                 let selected_id = (!searching).then(|| self.selected_chat_id(cx)).flatten();
@@ -1650,6 +1712,7 @@ impl SidebarView {
                                     proposal_agents.get(&item.id).copied(),
                                     directory,
                                     &menu,
+                                    &cx.entity(),
                                 ));
                             } else {
                                 skipped_height += row_height;
@@ -1678,6 +1741,7 @@ impl SidebarView {
                             proposal_agents.get(&item.id).copied(),
                             directory,
                             &menu,
+                            &cx.entity(),
                         ));
                     } else {
                         skipped_height += row_height;
@@ -2679,6 +2743,7 @@ fn pill_key(pill: crate::chat_filter::ChatFilterPill) -> &'static str {
         ChatFilterPill::Groups => "groups",
         ChatFilterPill::Meetings => "meetings",
         ChatFilterPill::Muted => "muted",
+        ChatFilterPill::Done => "done",
     }
 }
 
@@ -2692,7 +2757,31 @@ fn pill_from_key(key: &str) -> Option<crate::chat_filter::ChatFilterPill> {
         "groups" => Some(ChatFilterPill::Groups),
         "meetings" => Some(ChatFilterPill::Meetings),
         "muted" => Some(ChatFilterPill::Muted),
+        "done" => Some(ChatFilterPill::Done),
         _ => None,
+    }
+}
+
+const EXPERIMENTAL_DONE_CHATS_META_KEY: &str = "experimental_done_chats";
+
+fn load_done_chats(store: &Store) -> HashSet<String> {
+    let Some(raw) = store
+        .meta(EXPERIMENTAL_DONE_CHATS_META_KEY)
+        .ok()
+        .flatten()
+    else {
+        return HashSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn save_done_chats(store: &Store, done: &HashSet<String>) {
+    let list: Vec<&String> = done.iter().collect();
+    if let Ok(json) = serde_json::to_string(&list) {
+        let _ = store.set_meta(EXPERIMENTAL_DONE_CHATS_META_KEY, &json);
     }
 }
 
