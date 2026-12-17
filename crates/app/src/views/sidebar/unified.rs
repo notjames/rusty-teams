@@ -98,7 +98,7 @@ impl SidebarView {
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
 
-        let (selected, menu_context, teams, hidden_teams, dms, meetings, done_list) = {
+        let (selected, menu_context, teams, hidden_teams, dms, groups, meetings, done_list) = {
             let state = self.state.read(cx);
             let selected = state
                 .selection
@@ -162,6 +162,7 @@ impl SidebarView {
             hidden_teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
 
             let mut dms: Vec<ChatRecord> = Vec::new();
+            let mut groups: Vec<ChatRecord> = Vec::new();
             let mut meetings: Vec<ChatRecord> = Vec::new();
             let mut done_list: Vec<ChatRecord> = Vec::new();
 
@@ -194,13 +195,13 @@ impl SidebarView {
                     continue;
                 }
                 let direct = is_one_on_one(chat);
-                if only_direct && !direct {
-                    continue;
+                if direct {
+                    if only_direct || !only_groups {
+                        dms.push(chat.clone());
+                    }
+                } else if only_groups || !only_direct {
+                    groups.push(chat.clone());
                 }
-                if only_groups && direct {
-                    continue;
-                }
-                dms.push(chat.clone());
             }
 
             let unread_first = self.unread_first;
@@ -215,10 +216,20 @@ impl SidebarView {
                 });
             };
             sort_chats(&mut dms);
+            sort_chats(&mut groups);
             // Meetings are always sorted strictly by timestamp (newest first).
             meetings.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
             sort_chats(&mut done_list);
-            (selected, menu_context, teams, hidden_teams, dms, meetings, done_list)
+            (
+                selected,
+                menu_context,
+                teams,
+                hidden_teams,
+                dms,
+                groups,
+                meetings,
+                done_list,
+            )
         };
 
         let sidebar_entity = cx.entity().clone();
@@ -445,197 +456,243 @@ impl SidebarView {
                 cx,
             ));
         } else {
-            // 3. Messages section (sorted & date-folded like the standard sidebar)
+            // 3. Messages & Group Messages sections (kept in their own respective buckets)
             if !only_meetings {
-                let label = if only_groups {
-                                "GROUP MESSAGES"
-                            } else {
-                                "MESSAGES"
-                            };
-                let dm_expanded = !self.collapsed_unified.contains("dms");
+                let show_dms = only_direct || !only_groups;
+                let show_groups = only_groups || !only_direct;
                 let now = Utc::now();
-                let dm_years = if self.date_group_window != DateGroupWindow::Off {
-                    group_chats_by_year_month(&dms, now, self.date_group_window)
-                } else {
-                    Vec::new()
-                };
-                let dm_year_keys: Vec<String> = dm_years.iter().map(|y| y.key.clone()).collect();
-                let any_dm_year_expanded = dm_years.iter().any(|y| {
-                    self.date_group_overrides
-                        .get(&y.key)
-                        .copied()
-                        .unwrap_or(y.default_expanded)
-                });
-                let dm_sec_btn = (dm_expanded && !dm_year_keys.is_empty()).then(|| {
-                    fold_children_button(
-                        "dm-fold-years".to_owned(),
-                        dm_year_keys,
-                        any_dm_year_expanded,
-                        &sidebar_entity,
-                    )
-                });
-                list = list.child(
-                    h_flex()
-                        .w_full()
-                        .items_center()
-                        .child(div().flex_1().min_w_0().child(
-                            self.unified_section_header_colored(
-                                "dms",
-                                if only_groups {
-                                    "GROUP MESSAGES"
-                                } else {
-                                    "MESSAGES"
-                                },
-                                dms.len(),
-                                dm_expanded,
-                                Some(cobalt.into()),
-                                cx,
-                            ),
-                        ))
-                        .children(dm_sec_btn),
-                );
-                if dm_expanded {
-                    if dms.is_empty() {
-                        list = list.child(empty_hint("No active conversations"));
-                    } else if self.date_group_window != DateGroupWindow::Off {
-                        let force_expand = searching || only_unread;
-                        for year in dm_years {
-                            let year_expanded = force_expand
-                                || self
-                                    .date_group_overrides
-                                    .get(&year.key)
-                                    .copied()
-                                    .unwrap_or(year.default_expanded);
-                            let year_chat_ids: Vec<String> = year
-                                .months
-                                .iter()
-                                .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
-                                .collect();
-                            let month_keys: Vec<String> =
-                                year.months.iter().map(|m| m.key.clone()).collect();
-                            let any_month_expanded = year.months.iter().any(|m| {
-                                self.date_group_overrides
-                                    .get(&m.key)
-                                    .copied()
-                                    .unwrap_or(m.default_expanded)
-                            });
-                            let year_header = self.unified_date_group_header(
-                                year.key.clone(),
-                                year.label,
-                                year_expanded,
-                                year.unread_chats,
-                                false,
-                                year_chat_ids,
-                                true,
-                                &sidebar_entity,
-                                cx,
-                            );
-                            let year_toggle_btn = if year_expanded && !month_keys.is_empty() {
-                                let btn_sidebar = sidebar_entity.clone();
-                                let btn_keys = month_keys.clone();
-                                let target_expanded = !any_month_expanded;
-                                let symbol = if any_month_expanded { "−" } else { "+" };
-                                Some(
-                                    div()
-                                        .id(SharedString::from(format!(
-                                            "dm-fold-months-{}",
-                                            year.key
-                                        )))
-                                        .w(px(20.))
-                                        .h(px(20.))
-                                        .mr(px(10.))
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(4.))
-                                        .cursor_pointer()
-                                        .text_size(px(13.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme::text_muted())
-                                        .hover(|el| {
-                                            el.bg(theme::popup_hover())
-                                                .text_color(theme::text())
-                                        })
-                                        .child(symbol)
-                                        .on_click(move |_, _, cx| {
-                                            cx.stop_propagation();
-                                            btn_sidebar.update(cx, |this, cx| {
-                                                this.set_date_group_overrides(
-                                                    &btn_keys,
-                                                    target_expanded,
-                                                    cx,
-                                                );
-                                            });
-                                        }),
-                                )
-                            } else {
-                                None
-                            };
-                            list = list.child(
-                                h_flex()
-                                    .w_full()
-                                    .items_center()
-                                    .child(div().flex_1().min_w_0().child(year_header))
-                                    .children(year_toggle_btn),
-                            );
-                            if !year_expanded {
-                                continue;
-                            }
-                            for month in year.months {
-                                let month_expanded = force_expand
+                for (visible, sec_key, sec_label, key_prefix, row_scope, empty_msg, bucket) in [
+                    (
+                        show_dms,
+                        "dms",
+                        "MESSAGES",
+                        "",
+                        "dm",
+                        "No active direct messages",
+                        &dms,
+                    ),
+                    (
+                        show_groups,
+                        "groups",
+                        "GROUP MESSAGES",
+                        "grp-",
+                        "grp",
+                        "No active group messages",
+                        &groups,
+                    ),
+                ] {
+                    if !visible {
+                        continue;
+                    }
+                    let sec_expanded = !self.collapsed_unified.contains(sec_key);
+                    let years = if self.date_group_window != DateGroupWindow::Off {
+                        group_chats_by_year_month(bucket, now, self.date_group_window)
+                    } else {
+                        Vec::new()
+                    };
+                    let year_keys: Vec<String> = years
+                        .iter()
+                        .map(|y| format!("{key_prefix}{}", y.key))
+                        .collect();
+                    let any_year_expanded = years.iter().any(|y| {
+                        let yk = format!("{key_prefix}{}", y.key);
+                        self.date_group_overrides
+                            .get(&yk)
+                            .copied()
+                            .unwrap_or(y.default_expanded)
+                    });
+                    let sec_btn = (sec_expanded && !year_keys.is_empty()).then(|| {
+                        fold_children_button(
+                            format!("{row_scope}-fold-years"),
+                            year_keys,
+                            any_year_expanded,
+                            &sidebar_entity,
+                        )
+                    });
+                    list = list.child(
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .child(div().flex_1().min_w_0().child(
+                                self.unified_section_header_colored(
+                                    sec_key,
+                                    sec_label,
+                                    bucket.len(),
+                                    sec_expanded,
+                                    Some(cobalt.into()),
+                                    cx,
+                                ),
+                            ))
+                            .children(sec_btn),
+                    );
+                    if sec_expanded {
+                        if bucket.is_empty() {
+                            list = list.child(empty_hint(empty_msg));
+                        } else if self.date_group_window != DateGroupWindow::Off {
+                            let force_expand = searching || only_unread;
+                            for year in years {
+                                let year_key = format!("{key_prefix}{}", year.key);
+                                let year_expanded = force_expand
                                     || self
                                         .date_group_overrides
-                                        .get(&month.key)
+                                        .get(&year_key)
                                         .copied()
-                                        .unwrap_or(month.default_expanded);
-                                let month_chat_ids: Vec<String> =
-                                    month.chats.iter().map(|c| c.id.clone()).collect();
-                                list = list.child(self.unified_date_group_header(
-                                    month.key.clone(),
-                                    month.label.to_owned(),
-                                    month_expanded,
-                                    month.unread_chats,
-                                    true,
-                                    month_chat_ids,
+                                        .unwrap_or(year.default_expanded);
+                                let year_chat_ids: Vec<String> = year
+                                    .months
+                                    .iter()
+                                    .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
+                                    .collect();
+                                let month_keys: Vec<String> = year
+                                    .months
+                                    .iter()
+                                    .map(|m| format!("{key_prefix}{}", m.key))
+                                    .collect();
+                                let any_month_expanded = year.months.iter().any(|m| {
+                                    let mk = format!("{key_prefix}{}", m.key);
+                                    self.date_group_overrides
+                                        .get(&mk)
+                                        .copied()
+                                        .unwrap_or(m.default_expanded)
+                                });
+                                let year_header = self.unified_date_group_header(
+                                    year_key.clone(),
+                                    year.label,
+                                    year_expanded,
+                                    year.unread_chats,
+                                    false,
+                                    year_chat_ids,
                                     true,
                                     &sidebar_entity,
                                     cx,
-                                ));
-                                if !month_expanded {
+                                );
+                                let year_toggle_btn = if year_expanded && !month_keys.is_empty() {
+                                    let btn_sidebar = sidebar_entity.clone();
+                                    let btn_keys = month_keys.clone();
+                                    let target_expanded = !any_month_expanded;
+                                    let symbol = if any_month_expanded { "−" } else { "+" };
+                                    Some(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "{row_scope}-fold-months-{year_key}"
+                                            )))
+                                            .w(px(20.))
+                                            .h(px(20.))
+                                            .mr(px(10.))
+                                            .flex()
+                                            .flex_none()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(4.))
+                                            .cursor_pointer()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme::text_muted())
+                                            .hover(|el| {
+                                                el.bg(theme::popup_hover())
+                                                    .text_color(theme::text())
+                                            })
+                                            .child(symbol)
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                btn_sidebar.update(cx, |this, cx| {
+                                                    this.set_date_group_overrides(
+                                                        &btn_keys,
+                                                        target_expanded,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                } else {
+                                    None
+                                };
+                                list = list.child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .child(div().flex_1().min_w_0().child(year_header))
+                                        .children(year_toggle_btn),
+                                );
+                                if !year_expanded {
                                     continue;
                                 }
-                                for chat in &month.chats {
-                                    let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
-                                    list = list.child(self.unified_chat_row(
-                                        chat,
-                                        &self.state.read(cx).directory,
-                                        &menu_context,
-                                        is_sel,
+                                for month in year.months {
+                                    let month_key = format!("{key_prefix}{}", month.key);
+                                    let month_expanded = force_expand
+                                        || self
+                                            .date_group_overrides
+                                            .get(&month_key)
+                                            .copied()
+                                            .unwrap_or(month.default_expanded);
+                                    let month_chat_ids: Vec<String> =
+                                        month.chats.iter().map(|c| c.id.clone()).collect();
+                                    list = list.child(self.unified_date_group_header(
+                                        month_key,
+                                        month.label.to_owned(),
+                                        month_expanded,
+                                        month.unread_chats,
+                                        true,
+                                        month_chat_ids,
+                                        true,
                                         &sidebar_entity,
-                                        "dm",
+                                        cx,
                                     ));
+                                    if !month_expanded {
+                                        continue;
+                                    }
+                                    for chat in &month.chats {
+                                        let is_sel =
+                                            selected == Some(Selection::Chat(chat.id.clone()));
+                                        list = list.child(self.unified_chat_row(
+                                            chat,
+                                            &self.state.read(cx).directory,
+                                            &menu_context,
+                                            is_sel,
+                                            &sidebar_entity,
+                                            row_scope,
+                                        ));
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        for chat in &dms {
-                            let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
-                            list = list.child(self.unified_chat_row(
-                                chat,
-                                &self.state.read(cx).directory,
-                                &menu_context,
-                                is_sel,
-                                &sidebar_entity,
-                                "dm",
-                            ));
+                        } else {
+                            for chat in bucket {
+                                let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
+                                list = list.child(self.unified_chat_row(
+                                    chat,
+                                    &self.state.read(cx).directory,
+                                    &menu_context,
+                                    is_sel,
+                                    &sidebar_entity,
+                                    row_scope,
+                                ));
+                            }
                         }
                     }
                 }
             }
 
-            // 4. MEETINGS section (collapsed by default unless Meetings pill is active or searching)
+            // 4. MEETINGS section (separated like Teams Channels / Direct Messages)
             if !only_direct && !only_groups && (!meetings.is_empty() || only_meetings) {
+                list = list.child(
+                    div()
+                        .mt(px(14.))
+                        .w_full()
+                        .h(px(2.))
+                        .bg(cobalt),
+                );
+                list = list.child(
+                    div()
+                        .mt(px(12.))
+                        .px(px(16.))
+                        .pb(px(4.))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rust)
+                        .child("Meetings"),
+                );
+                list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
+
                 let expanded =
                     only_meetings || searching || !self.collapsed_unified.contains("meetings");
                 let now = Utc::now();
