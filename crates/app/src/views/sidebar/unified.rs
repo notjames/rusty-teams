@@ -45,6 +45,18 @@ impl SidebarView {
         cx.notify();
     }
 
+    pub(super) fn set_date_group_overrides(
+        &mut self,
+        keys: &[String],
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for key in keys {
+            self.date_group_overrides.insert(key.clone(), expanded);
+        }
+        cx.notify();
+    }
+
     pub(super) fn unified_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let show_done = self.chat_filter.has(ChatFilterPill::Done);
         let only_unread = self.chat_filter.has(ChatFilterPill::Unread);
@@ -353,8 +365,18 @@ impl SidebarView {
                                         .unwrap_or(month.default_expanded);
                                 let month_chat_ids: Vec<String> =
                                     month.chats.iter().map(|c| c.id.clone()).collect();
-                                list = list.child(self.unified_date_group_header(
-                                    month_key,
+                                let days = group_chats_by_day(&month.chats, now);
+                                let day_keys: Vec<String> =
+                                    days.iter().map(|d| format!("mtg-{}", d.key)).collect();
+                                let any_day_expanded = days.iter().any(|d| {
+                                    let dk = format!("mtg-{}", d.key);
+                                    self.date_group_overrides
+                                        .get(&dk)
+                                        .copied()
+                                        .unwrap_or(d.default_expanded)
+                                });
+                                let month_header = self.unified_date_group_header(
+                                    month_key.clone(),
                                     month.label.to_owned(),
                                     month_expanded,
                                     month.unread_chats,
@@ -363,11 +385,59 @@ impl SidebarView {
                                     true,
                                     &sidebar_entity,
                                     cx,
-                                ));
+                                );
+                                let toggle_btn = if month_expanded && !days.is_empty() {
+                                    let btn_sidebar = sidebar_entity.clone();
+                                    let btn_keys = day_keys.clone();
+                                    let target_expanded = !any_day_expanded;
+                                    let symbol = if any_day_expanded { "−" } else { "+" };
+                                    Some(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "mtg-fold-days-{month_key}"
+                                            )))
+                                            .w(px(20.))
+                                            .h(px(20.))
+                                            .mr(px(10.))
+                                            .flex()
+                                            .flex_none()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(px(4.))
+                                            .cursor_pointer()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme::text_muted())
+                                            .hover(|el| {
+                                                el.bg(theme::popup_hover())
+                                                    .text_color(theme::text())
+                                            })
+                                            .child(symbol)
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                btn_sidebar.update(cx, |this, cx| {
+                                                    this.set_date_group_overrides(
+                                                        &btn_keys,
+                                                        target_expanded,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                                } else {
+                                    None
+                                };
+                                list = list.child(
+                                    h_flex()
+                                        .w_full()
+                                        .items_center()
+                                        .child(div().flex_1().min_w_0().child(month_header))
+                                        .children(toggle_btn),
+                                );
                                 if !month_expanded {
                                     continue;
                                 }
-                                for day in group_chats_by_day(&month.chats, now) {
+                                for day in days {
                                     let day_key = format!("mtg-{}", day.key);
                                     let day_expanded = force_expand
                                         || self
