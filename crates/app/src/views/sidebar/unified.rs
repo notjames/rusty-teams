@@ -288,6 +288,74 @@ impl SidebarView {
                 if expanded {
                     if meetings.is_empty() {
                         list = list.child(empty_hint("No meeting chats"));
+                    } else if self.date_group_window != DateGroupWindow::Off {
+                        let force_expand = searching || only_unread;
+                        let now = Utc::now();
+                        for year in group_chats_by_year_month(&meetings, now, self.date_group_window)
+                        {
+                            let year_key = format!("mtg-{}", year.key);
+                            let year_expanded = force_expand
+                                || self
+                                    .date_group_overrides
+                                    .get(&year_key)
+                                    .copied()
+                                    .unwrap_or(year.default_expanded);
+                            let year_chat_ids: Vec<String> = year
+                                .months
+                                .iter()
+                                .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
+                                .collect();
+                            list = list.child(self.unified_date_group_header(
+                                year_key,
+                                year.label,
+                                year_expanded,
+                                year.unread_chats,
+                                false,
+                                year_chat_ids,
+                                true,
+                                &sidebar_entity,
+                                cx,
+                            ));
+                            if !year_expanded {
+                                continue;
+                            }
+                            for month in year.months {
+                                let month_key = format!("mtg-{}", month.key);
+                                let month_expanded = force_expand
+                                    || self
+                                        .date_group_overrides
+                                        .get(&month_key)
+                                        .copied()
+                                        .unwrap_or(month.default_expanded);
+                                let month_chat_ids: Vec<String> =
+                                    month.chats.iter().map(|c| c.id.clone()).collect();
+                                list = list.child(self.unified_date_group_header(
+                                    month_key,
+                                    month.label.to_owned(),
+                                    month_expanded,
+                                    month.unread_chats,
+                                    true,
+                                    month_chat_ids,
+                                    true,
+                                    &sidebar_entity,
+                                    cx,
+                                ));
+                                if !month_expanded {
+                                    continue;
+                                }
+                                for chat in &month.chats {
+                                    let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
+                                    list = list.child(self.unified_chat_row(
+                                        chat,
+                                        &self.state.read(cx).directory,
+                                        &menu_context,
+                                        is_sel,
+                                        &sidebar_entity,
+                                        "mtg",
+                                    ));
+                                }
+                            }
+                        }
                     } else {
                         for chat in &meetings {
                             let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
