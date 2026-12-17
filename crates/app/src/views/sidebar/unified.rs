@@ -429,73 +429,100 @@ impl SidebarView {
             if archived.is_empty() {
                 section = section.child(empty_hint("No archived chats"));
             } else {
+                let (archived_meetings, archived_dms): (Vec<ChatRecord>, Vec<ChatRecord>) =
+                    archived
+                        .iter()
+                        .cloned()
+                        .partition(|chat| chat.kind.eq_ignore_ascii_case("meeting"));
                 let now = Utc::now();
                 let window = if self.date_group_window == DateGroupWindow::Off {
                     DateGroupWindow::ThisMonth
                 } else {
                     self.date_group_window
                 };
-                for year in group_chats_by_year_month(archived, now, window) {
-                    let year_key = format!("archive-{}", year.key);
-                    let year_expanded = force_expand
-                        || self
-                            .date_group_overrides
-                            .get(&year_key)
-                            .copied()
-                            .unwrap_or(year.default_expanded);
-                    let year_chat_ids: Vec<String> = year
-                        .months
-                        .iter()
-                        .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
-                        .collect();
-                    section = section.child(self.unified_date_group_header(
-                        year_key,
-                        year.label,
-                        year_expanded,
-                        year.unread_chats,
-                        false,
-                        year_chat_ids,
-                        false,
-                        sidebar_entity,
-                        cx,
-                    ));
-                    if !year_expanded {
+                for (sub_key, sub_label, scope, group_chats) in [
+                    ("archive-dms", "DIRECT MESSAGES", "arch-dm", archived_dms),
+                    ("archive-meetings", "MEETINGS", "arch-mtg", archived_meetings),
+                ] {
+                    if group_chats.is_empty() {
                         continue;
                     }
-                    for month in year.months {
-                        let month_key = format!("archive-{}", month.key);
-                        let month_expanded = force_expand
+                    let sub_expanded =
+                        force_expand || !self.collapsed_unified.contains(sub_key);
+                    section = section.child(
+                        div().pl(px(8.)).child(self.unified_section_header_state(
+                            sub_key,
+                            sub_label,
+                            group_chats.len(),
+                            sub_expanded,
+                            cx,
+                        )),
+                    );
+                    if !sub_expanded {
+                        continue;
+                    }
+                    for year in group_chats_by_year_month(&group_chats, now, window) {
+                        let year_key = format!("{sub_key}-{}", year.key);
+                        let year_expanded = force_expand
                             || self
                                 .date_group_overrides
-                                .get(&month_key)
+                                .get(&year_key)
                                 .copied()
-                                .unwrap_or(month.default_expanded);
-                        let month_chat_ids: Vec<String> =
-                            month.chats.iter().map(|c| c.id.clone()).collect();
+                                .unwrap_or(year.default_expanded);
+                        let year_chat_ids: Vec<String> = year
+                            .months
+                            .iter()
+                            .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
+                            .collect();
                         section = section.child(self.unified_date_group_header(
-                            month_key,
-                            month.label.to_owned(),
-                            month_expanded,
-                            month.unread_chats,
-                            true,
-                            month_chat_ids,
+                            year_key,
+                            year.label,
+                            year_expanded,
+                            year.unread_chats,
+                            false,
+                            year_chat_ids,
                             false,
                             sidebar_entity,
                             cx,
                         ));
-                        if !month_expanded {
+                        if !year_expanded {
                             continue;
                         }
-                        for chat in &month.chats {
-                            let is_sel = *selected == Some(Selection::Chat(chat.id.clone()));
-                            section = section.child(self.unified_chat_row(
-                                chat,
-                                &self.state.read(cx).directory,
-                                menu_context,
-                                is_sel,
+                        for month in year.months {
+                            let month_key = format!("{sub_key}-{}", month.key);
+                            let month_expanded = force_expand
+                                || self
+                                    .date_group_overrides
+                                    .get(&month_key)
+                                    .copied()
+                                    .unwrap_or(month.default_expanded);
+                            let month_chat_ids: Vec<String> =
+                                month.chats.iter().map(|c| c.id.clone()).collect();
+                            section = section.child(self.unified_date_group_header(
+                                month_key,
+                                month.label.to_owned(),
+                                month_expanded,
+                                month.unread_chats,
+                                true,
+                                month_chat_ids,
+                                false,
                                 sidebar_entity,
-                                "arch",
+                                cx,
                             ));
+                            if !month_expanded {
+                                continue;
+                            }
+                            for chat in &month.chats {
+                                let is_sel = *selected == Some(Selection::Chat(chat.id.clone()));
+                                section = section.child(self.unified_chat_row(
+                                    chat,
+                                    &self.state.read(cx).directory,
+                                    menu_context,
+                                    is_sel,
+                                    sidebar_entity,
+                                    scope,
+                                ));
+                            }
                         }
                     }
                 }
