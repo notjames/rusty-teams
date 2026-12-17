@@ -144,6 +144,27 @@ impl SidebarView {
         }
     }
 
+    pub(super) fn filter_input_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let input_row = self
+            .filter_input
+            .clone()
+            .map(|input| self.filter_input_row(&input, cx));
+        v_flex()
+            .flex_none()
+            .w_full()
+            .pb(px(6.))
+            .children(input_row)
+    }
+
+    pub(super) fn filter_pills_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .debug_selector(|| FILTER_TAG.into())
+            .flex_none()
+            .w_full()
+            .pb(px(8.))
+            .child(self.filter_pills(cx))
+    }
+
     pub(super) fn filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let input_row = self
             .filter_input

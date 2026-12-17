@@ -158,14 +158,14 @@ impl SidebarView {
             }
         }
 
-        // 2. Filter buttons placed right above Direct Messages
+        // 2. Filter pills placed right above Direct Messages
         list = list.child(
             div()
                 .mt(px(10.))
                 .pt(px(8.))
                 .border_t_1()
                 .border_color(theme::border())
-                .child(self.filter_bar(cx)),
+                .child(self.filter_pills_bar(cx)),
         );
 
         if show_done {
