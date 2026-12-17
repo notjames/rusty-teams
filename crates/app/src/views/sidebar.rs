@@ -2911,14 +2911,12 @@ impl Render for SidebarView {
         };
         let header = match self.tab {
             SidebarTab::Chats | SidebarTab::Channels => Some(
-                v_flex()
-                    .flex_none()
-                    .child(
-                        page_header("Inbox")
-                            .child(self.filter_toggle_button(cx))
-                            .child(self.new_chat_button(cx)),
-                    )
-                    .child(self.filter_bar(cx)),
+                v_flex().flex_none().child(
+                    page_header("Inbox")
+                        .child(self.chat_list_menu_button(cx))
+                        .child(self.filter_toggle_button(cx))
+                        .child(self.new_chat_button(cx)),
+                ),
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,

@@ -1,5 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
+use chrono::{Datelike as _, Duration, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -15,7 +16,7 @@ use super::{SidebarView, channel_menu};
 use crate::app_state::{Selection, chat_title};
 use crate::chat_filter::{ChatFilterPill, name_matches};
 use crate::data::is_one_on_one;
-use crate::sidebar_model::{avatar_for, channel_shown, channel_shows_unread};
+use crate::sidebar_model::{DateGroupWindow, avatar_for, channel_shown, channel_shows_unread};
 use crate::theme;
 
 const COMPACT_ROW_HEIGHT: f32 = 28.;
@@ -62,22 +63,20 @@ impl SidebarView {
                 .map(String::as_str)
                 .collect();
             let mut channels: Vec<UnifiedChannel> = Vec::new();
-            if !show_done && !only_direct && !only_groups && !only_meetings {
-                for entry in &state.sidebar.teams {
-                    collect_team_channels(entry, &pinned_set, query, only_unread, &mut channels);
-                }
-                channels.sort_by(|a, b| {
-                    b.pinned
-                        .cmp(&a.pinned)
-                        .then_with(|| b.unread.cmp(&a.unread))
-                        .then_with(|| {
-                            a.channel
-                                .name
-                                .to_lowercase()
-                                .cmp(&b.channel.name.to_lowercase())
-                        })
-                });
+            for entry in &state.sidebar.teams {
+                collect_team_channels(entry, &pinned_set, query, false, &mut channels);
             }
+            channels.sort_by(|a, b| {
+                b.pinned
+                    .cmp(&a.pinned)
+                    .then_with(|| b.unread.cmp(&a.unread))
+                    .then_with(|| {
+                        a.channel
+                            .name
+                            .to_lowercase()
+                            .cmp(&b.channel.name.to_lowercase())
+                    })
+            });
 
             let mut dms: Vec<ChatRecord> = Vec::new();
             let mut meetings: Vec<ChatRecord> = Vec::new();
@@ -121,14 +120,53 @@ impl SidebarView {
                 dms.push(chat.clone());
             }
 
-            dms.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
-            meetings.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
-            done_list.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
+            let unread_first = self.unread_first;
+            let sort_chats = |list: &mut Vec<ChatRecord>| {
+                list.sort_by(|a, b| {
+                    let unread_cmp = if unread_first {
+                        b.unread.cmp(&a.unread)
+                    } else {
+                        std::cmp::Ordering::Equal
+                    };
+                    unread_cmp.then_with(|| b.last_message_at.cmp(&a.last_message_at))
+                });
+            };
+            sort_chats(&mut dms);
+            sort_chats(&mut meetings);
+            sort_chats(&mut done_list);
             (selected, menu_context, channels, dms, meetings, done_list)
         };
 
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
+
+        // 1. Teams Channels section (always above the filter buttons)
+        list = list.child(self.unified_section_header(
+            "channels",
+            "Teams Channels",
+            channels.len(),
+            cx,
+        ));
+        if !self.collapsed_unified.contains("channels") {
+            if channels.is_empty() {
+                list = list.child(empty_hint("No matching channels"));
+            } else {
+                for ch in &channels {
+                    let is_sel = selected == Some(Selection::Channel(ch.channel.id.clone()));
+                    list = list.child(self.unified_channel_row(ch, is_sel, "chan"));
+                }
+            }
+        }
+
+        // 2. Filter buttons placed right above Direct Messages
+        list = list.child(
+            div()
+                .mt(px(10.))
+                .pt(px(8.))
+                .border_t_1()
+                .border_color(theme::border())
+                .child(self.filter_bar(cx)),
+        );
 
         if show_done {
             list = list.child(self.unified_section_header(
@@ -155,62 +193,7 @@ impl SidebarView {
                 }
             }
         } else {
-            // 1. UNREAD triage section (only when not filtering specifically by Meetings or Unread)
-            if !only_meetings && !only_unread && !searching {
-                let unread_channels: Vec<&UnifiedChannel> =
-                    channels.iter().filter(|c| c.unread).collect();
-                let unread_dms: Vec<&ChatRecord> = dms.iter().filter(|c| c.unread).collect();
-                let unread_total = unread_channels.len() + unread_dms.len();
-                if unread_total > 0 {
-                    list = list.child(self.unified_section_header(
-                        "unread",
-                        "UNREAD",
-                        unread_total,
-                        cx,
-                    ));
-                    if !self.collapsed_unified.contains("unread") {
-                        for ch in unread_channels {
-                            let is_sel =
-                                selected == Some(Selection::Channel(ch.channel.id.clone()));
-                            list = list.child(self.unified_channel_row(ch, is_sel, "unread"));
-                        }
-                        for chat in unread_dms {
-                            let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
-                            list = list.child(self.unified_chat_row(
-                                chat,
-                                &self.state.read(cx).directory,
-                                &menu_context,
-                                is_sel,
-                                &sidebar_entity,
-                                "unread",
-                            ));
-                        }
-                    }
-                }
-            }
-
-            // 2. CHANNELS section
-            if !only_direct && !only_groups && !only_meetings {
-                list = list.child(self.unified_section_header(
-                    "channels",
-                    "CHANNELS",
-                    channels.len(),
-                    cx,
-                ));
-                if !self.collapsed_unified.contains("channels") {
-                    if channels.is_empty() {
-                        list = list.child(empty_hint("No matching channels"));
-                    } else {
-                        for ch in &channels {
-                            let is_sel =
-                                selected == Some(Selection::Channel(ch.channel.id.clone()));
-                            list = list.child(self.unified_channel_row(ch, is_sel, "chan"));
-                        }
-                    }
-                }
-            }
-
-            // 3. DIRECT MESSAGES section
+            // 3. DIRECT MESSAGES section (sorted & date-folded like the standard sidebar)
             if !only_meetings {
                 let label = if only_direct {
                     "DIRECT MESSAGES"
@@ -223,6 +206,58 @@ impl SidebarView {
                 if !self.collapsed_unified.contains("dms") {
                     if dms.is_empty() {
                         list = list.child(empty_hint("No active conversations"));
+                    } else if self.date_group_window != DateGroupWindow::Off {
+                        let force_expand = searching || only_unread;
+                        let now = Utc::now();
+                        for year in group_chats_by_year_month(&dms, now, self.date_group_window) {
+                            let year_expanded = force_expand
+                                || self
+                                    .date_group_overrides
+                                    .get(&year.key)
+                                    .copied()
+                                    .unwrap_or(year.default_expanded);
+                            list = list.child(self.date_group_header(
+                                year.key.clone(),
+                                year.label,
+                                year_expanded,
+                                year.unread_chats,
+                                false,
+                                cx,
+                            ));
+                            if !year_expanded {
+                                continue;
+                            }
+                            for month in year.months {
+                                let month_expanded = force_expand
+                                    || self
+                                        .date_group_overrides
+                                        .get(&month.key)
+                                        .copied()
+                                        .unwrap_or(month.default_expanded);
+                                list = list.child(self.date_group_header(
+                                    month.key.clone(),
+                                    month.label.to_owned(),
+                                    month_expanded,
+                                    month.unread_chats,
+                                    true,
+                                    cx,
+                                ));
+                                if !month_expanded {
+                                    continue;
+                                }
+                                for chat in &month.chats {
+                                    let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
+                                    list = list.child(self.unified_chat_row(
+                                        chat,
+                                        &self.state.read(cx).directory,
+                                        &menu_context,
+                                        is_sel,
+                                        &sidebar_entity,
+                                        "dm",
+                                    ));
+                                }
+                            }
+                        }
                     } else {
                         for chat in &dms {
                             let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
@@ -607,6 +642,98 @@ fn unread_pill(count: u32) -> Div {
         .text_size(px(10.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(label)
+}
+
+struct UnifiedYearGroup {
+    key: String,
+    label: String,
+    default_expanded: bool,
+    unread_chats: u32,
+    months: Vec<UnifiedMonthGroup>,
+}
+
+struct UnifiedMonthGroup {
+    key: String,
+    label: &'static str,
+    default_expanded: bool,
+    unread_chats: u32,
+    chats: Vec<ChatRecord>,
+}
+
+fn month_name(month: u32) -> &'static str {
+    match month {
+        1 => "January",
+        2 => "February",
+        3 => "March",
+        4 => "April",
+        5 => "May",
+        6 => "June",
+        7 => "July",
+        8 => "August",
+        9 => "September",
+        10 => "October",
+        11 => "November",
+        12 => "December",
+        _ => "Unknown",
+    }
+}
+
+fn group_chats_by_year_month(
+    chats: &[ChatRecord],
+    now: chrono::DateTime<Utc>,
+    window: DateGroupWindow,
+) -> Vec<UnifiedYearGroup> {
+    let cutoff = now - Duration::days(30);
+    let mut by_year: BTreeMap<i32, BTreeMap<u32, Vec<ChatRecord>>> = BTreeMap::new();
+    for chat in chats {
+        let dt = chat.last_message_at.unwrap_or(now);
+        by_year
+            .entry(dt.year())
+            .or_default()
+            .entry(dt.month())
+            .or_default()
+            .push(chat.clone());
+    }
+    by_year
+        .into_iter()
+        .rev()
+        .map(|(year, months_map)| {
+            let mut year_unread = 0u32;
+            let mut year_expanded = false;
+            let months: Vec<UnifiedMonthGroup> = months_map
+                .into_iter()
+                .rev()
+                .map(|(month, items)| {
+                    let unread_chats = items.iter().filter(|c| c.unread).count() as u32;
+                    year_unread += unread_chats;
+                    let default_expanded = match window {
+                        DateGroupWindow::ThisMonth => year == now.year() && month == now.month(),
+                        DateGroupWindow::Last30Days => items
+                            .iter()
+                            .any(|c| c.last_message_at.is_some_and(|dt| dt >= cutoff)),
+                        DateGroupWindow::Off => true,
+                    };
+                    if default_expanded {
+                        year_expanded = true;
+                    }
+                    UnifiedMonthGroup {
+                        key: format!("unified-{year}-{month:02}"),
+                        label: month_name(month),
+                        default_expanded,
+                        unread_chats,
+                        chats: items,
+                    }
+                })
+                .collect();
+            UnifiedYearGroup {
+                key: format!("unified-{year}"),
+                label: year.to_string(),
+                default_expanded: year_expanded,
+                unread_chats: year_unread,
+                months,
+            }
+        })
+        .collect()
 }
 
 fn empty_hint(text: &'static str) -> AnyElement {
