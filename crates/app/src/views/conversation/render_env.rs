@@ -346,6 +346,7 @@ impl RenderEnv {
         .then(|| {
             let (open_view, open_key) = (view.clone(), message.key.clone());
             let (share_view, share_key) = (view.clone(), message.key.clone());
+            let retry_app = self.app.clone();
             ImageActions {
                 open: Rc::new(move |image: &ImageRef, cx: &mut App| {
                     open_view
@@ -359,6 +360,9 @@ impl RenderEnv {
                     share_view
                         .update(cx, |this, cx| this.forward_message(&share_key, cx))
                         .ok();
+                })),
+                retry: Some(Rc::new(move |image: &ImageRef, cx: &mut App| {
+                    retry_app.update(cx, |state, cx| state.retry_image(image.clone(), cx));
                 })),
             }
         });

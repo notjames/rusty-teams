@@ -2227,6 +2227,8 @@ attachments:
   limit_many: "Up to %{max} attachments per message. %{dropped} files were not added."
   limit_one: "Up to %{max} attachments per message. 1 file was not added."
   loading_image: "Loading image"
+  image_unavailable: "Image unavailable"
+  click_to_retry: "Click to retry"
   not_shared: "Your organization does not allow sharing with this chat. People may need to request access."
   read_failed: "Could not read %{name}."
   reading: "Reading ..."

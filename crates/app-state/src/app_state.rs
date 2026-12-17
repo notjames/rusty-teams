@@ -1003,6 +1003,12 @@ impl AppState {
         self.request_images_by(images, data::fetch_image, cx);
     }
 
+    pub fn retry_image(&mut self, image: ImageRef, cx: &mut Context<Self>) {
+        self.directory.clear_image_failed(&image.url);
+        self.changed(cx);
+        self.request_images(vec![image], cx);
+    }
+
     /// Whether public card pictures come from the engine: only with an image folder, as the view draws
     /// them from a file. Otherwise, and once a download failed, the view loads them itself.
     pub fn loads_public_images(&self) -> bool {
@@ -1097,6 +1103,9 @@ impl AppState {
                                 .and_then(|rest| rest.split('/').next())
                                 .unwrap_or_default();
                             log::warn!("image from {host} not loaded: {failure}");
+                            app_base::diagnostics::record(format!(
+                                "image from {host} not loaded: {failure}"
+                            ));
                             this.update(cx, |state, cx| {
                                 state.directory.mark_image_failed(&image.url);
                                 // A failed public picture now loads in the view in another box: measure again.

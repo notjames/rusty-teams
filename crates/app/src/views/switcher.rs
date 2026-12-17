@@ -99,7 +99,7 @@ pub fn message_results(
                 jump: MessageJump {
                     selection,
                     message_id: hit.message_id,
-                    root_message_id: None,
+                    root_message_id: hit.reply_to_id,
                 },
                 author: hit
                     .sender_name
@@ -153,6 +153,9 @@ pub struct Switcher {
     rows_scroll: ScrollHandle,
     highlighted: usize,
     navigated: bool,
+    from_sender: Option<usize>,
+    skip_next_change: bool,
+    awaiting_terms: bool,
     _subscription: Subscription,
 }
 
@@ -262,6 +265,9 @@ impl Switcher {
             rows_scroll: ScrollHandle::new(),
             highlighted: 0,
             navigated: false,
+            from_sender: None,
+            skip_next_change: false,
+            awaiting_terms: false,
             _subscription: subscription,
         };
         switcher.refresh(initial_query, cx);
@@ -269,15 +275,6 @@ impl Switcher {
     }
 
     fn refresh(&mut self, query: &str, cx: &mut Context<Self>) {
-        let wants_messages = query.trim().chars().count() >= MIN_MESSAGE_QUERY_CHARS;
-        let limit = if wants_messages {
-            MAX_RESULTS_WITH_MESSAGES
-        } else {
-            MAX_RESULTS
-        };
-        self.results = fuzzy::rank(query, &self.candidates, limit);
-        self.results
-            .sort_by_key(|candidate| candidate.group() != "Chats");
         self.local_messages.clear();
         self.suggested_messages.clear();
         self.queried_messages.clear();
@@ -288,12 +285,142 @@ impl Switcher {
         self.navigated = false;
         self.rows_scroll.set_offset(Default::default());
         self.generation += 1;
+
+        if let Some((from_start, partial)) = active_from_sender(query) {
+            self.from_sender = Some(from_start);
+            self.results.clear();
+            self.people = self.local_people(partial, cx);
+            if partial.trim().chars().count() >= MIN_SERVER_QUERY_CHARS {
+                self.schedule_people_search(partial.trim().to_owned(), cx);
+            }
+            return;
+        }
+        self.from_sender = None;
+
+        let wants_messages = query.trim().chars().count() >= MIN_MESSAGE_QUERY_CHARS;
+        let limit = if wants_messages {
+            MAX_RESULTS_WITH_MESSAGES
+        } else {
+            MAX_RESULTS
+        };
+        self.results = fuzzy::rank(query, &self.candidates, limit);
+        self.results
+            .sort_by_key(|candidate| candidate.group() != "Chats");
         if wants_messages {
             self.schedule_local_search(query.to_owned(), cx);
         }
         if query.trim().chars().count() >= MIN_SERVER_QUERY_CHARS {
             self.schedule_server_search(query.trim().to_owned(), cx);
         }
+    }
+
+    fn local_people(&self, partial: &str, cx: &App) -> Vec<PersonResult> {
+        let state = self.app.read(cx);
+        let me_id = state.directory.me.as_ref().map(|me| me.user_id.as_str());
+        let needle = partial.trim().to_lowercase();
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for chat in &state.sidebar.chats {
+            for member in &chat.members {
+                let Some(user_id) = member.user_id.as_deref() else {
+                    continue;
+                };
+                let name = member.display_name.as_str();
+                if name.is_empty() || Some(user_id) == me_id {
+                    continue;
+                }
+                if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+                    continue;
+                }
+                if seen.insert(user_id.to_owned()) {
+                    out.push(PersonResult {
+                        user_id: user_id.to_owned(),
+                        name: name.to_owned(),
+                        subtitle: String::new(),
+                    });
+                    if out.len() >= MAX_PEOPLE_RESULTS {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn schedule_people_search(&mut self, partial: String, cx: &mut Context<Self>) {
+        let state = self.app.read(cx);
+        let Some(engine) = state.engine.clone() else {
+            return;
+        };
+        let generation = self.generation;
+        let search_session = self.search_session.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SERVER_DEBOUNCE).await;
+            let still_current = this
+                .update(cx, |switcher, _| switcher.generation == generation)
+                .unwrap_or(false);
+            if !still_current {
+                return;
+            }
+            let receiver = runtime::spawn(async move {
+                engine.server_suggestions(&search_session, &partial).await
+            });
+            let suggestions = match receiver.await {
+                Ok(Ok(suggestions)) => suggestions,
+                _ => return,
+            };
+            this.update(cx, |switcher, cx| {
+                if generation != switcher.generation || switcher.from_sender.is_none() {
+                    return;
+                }
+                let my_user_id = switcher
+                    .app
+                    .read(cx)
+                    .directory
+                    .me
+                    .as_ref()
+                    .map(|me| me.user_id.clone());
+                let server = people_results(
+                    &suggestions.people,
+                    &HashSet::new(),
+                    my_user_id.as_deref(),
+                    MAX_PEOPLE_RESULTS,
+                );
+                if !server.is_empty() {
+                    switcher.people = server;
+                    switcher.highlighted = switcher
+                        .highlighted
+                        .min(switcher.result_count().saturating_sub(1));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn complete_from_sender(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(from_start) = self.from_sender.take() else {
+            return;
+        };
+        let current = self.input.read(cx).value().to_string();
+        let prefix = current.get(..from_start).unwrap_or("");
+        let safe_name = name.replace('"', "");
+        let completed = format!("{prefix}from:\"{safe_name}\" ");
+        self.skip_next_change = true;
+        self.awaiting_terms = true;
+        self.results.clear();
+        self.people.clear();
+        self.messages.clear();
+        self.local_messages.clear();
+        self.suggested_messages.clear();
+        self.queried_messages.clear();
+        self.message_search = None;
+        self.highlighted = 0;
+        self.generation += 1;
+        self.input
+            .update(cx, |input, cx| input.set_value(completed, window, cx));
+        cx.notify();
     }
 
     fn schedule_local_search(&mut self, query: String, cx: &mut Context<Self>) {
@@ -555,21 +682,46 @@ impl Switcher {
         &mut self,
         input: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             InputEvent::Change => {
+                if self.skip_next_change {
+                    self.skip_next_change = false;
+                    return;
+                }
+                self.awaiting_terms = false;
                 let query = input.read(cx).value().to_string();
                 self.refresh(&query, cx);
                 cx.notify();
             }
-            InputEvent::PressEnter { .. } => self.pick(cx),
+            InputEvent::PressEnter { .. } => self.pick_with_window(Some(window), cx),
             _ => {}
         }
     }
 
+    #[cfg(test)]
     fn pick(&mut self, cx: &mut Context<Self>) {
+        self.pick_with_window(None, cx);
+    }
+
+    fn pick_with_window(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if self.from_sender.is_some() {
+            if let (Some(window), Some(person)) =
+                (window, self.people.get(self.highlighted).cloned())
+            {
+                self.complete_from_sender(&person.name, window, cx);
+            }
+            return;
+        }
+        if self.awaiting_terms {
+            self.awaiting_terms = false;
+            let query = self.input.read(cx).value().to_string();
+            self.refresh(&query, cx);
+            cx.notify();
+            return;
+        }
         let person_index = self.highlighted.checked_sub(self.results.len());
         let message_index = person_index.and_then(|index| index.checked_sub(self.people.len()));
         if let Some(candidate) = self.results.get(self.highlighted) {
@@ -604,6 +756,29 @@ impl Switcher {
             self.highlighted,
         ));
     }
+}
+
+/// Returns `(byte_offset_of_from, partial_name)` when the user is actively picking a sender
+/// via `from: @...` or an unclosed `from: "...`.
+pub(crate) fn active_from_sender(query: &str) -> Option<(usize, &str)> {
+    const PREFIX: &str = "from:";
+    let from_start = query.rfind(PREFIX)?;
+    if from_start > 0
+        && !query[..from_start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace)
+    {
+        return None;
+    }
+    let trimmed = query[from_start + PREFIX.len()..].trim_start_matches([' ', '\t']);
+    if let Some(partial) = trimmed.strip_prefix('@') {
+        return (!partial.contains('"')).then_some((from_start, partial));
+    }
+    if let Some(partial) = trimmed.strip_prefix('"') {
+        return (!partial.contains('"')).then_some((from_start, partial));
+    }
+    None
 }
 
 fn row_position(results: &[Candidate], people: usize, highlighted: usize) -> usize {
@@ -712,6 +887,7 @@ impl Render for Switcher {
         for (offset, person) in self.people.iter().enumerate() {
             let index = self.results.len() + offset;
             let user_id = person.user_id.clone();
+            let person_name = person.name.clone();
             rows.push(
                 h_flex()
                     .id(ElementId::Name(format!("switch-person-{index}").into()))
@@ -753,10 +929,14 @@ impl Render for Switcher {
                             }),
                     )
                     .child(icon(IconName::User, 14., theme::text_muted()))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(SwitcherEvent::PickPerson {
-                            user_id: user_id.clone(),
-                        });
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.from_sender.is_some() {
+                            this.complete_from_sender(&person_name, window, cx);
+                        } else {
+                            cx.emit(SwitcherEvent::PickPerson {
+                                user_id: user_id.clone(),
+                            });
+                        }
                     }))
                     .into_any_element(),
             );

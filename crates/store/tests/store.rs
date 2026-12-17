@@ -1367,6 +1367,26 @@ fn html_message(
 }
 
 #[test]
+fn search_hits_carry_the_thread_root_for_replies() {
+    let store = Store::open_in_memory().unwrap();
+    let reply = MessageRecord {
+        reply_to_id: Some("root1".to_owned()),
+        ..html_message("c1", "m2", 2, "Bob Sample", "<p>budget reply</p>")
+    };
+    store
+        .upsert_messages(&[
+            html_message("c1", "root1", 1, "Ada Example", "<p>budget root</p>"),
+            reply,
+        ])
+        .unwrap();
+    let hits = store.search_messages("budget", None, 10).unwrap();
+    let reply_hit = hits.iter().find(|hit| hit.message_id == "m2").unwrap();
+    assert_eq!(reply_hit.reply_to_id.as_deref(), Some("root1"));
+    let root_hit = hits.iter().find(|hit| hit.message_id == "root1").unwrap();
+    assert_eq!(root_hit.reply_to_id, None);
+}
+
+#[test]
 fn fts5_is_available_and_matches_prefixes_with_highlights() {
     let store = Store::open_in_memory().unwrap();
     store
@@ -1419,6 +1439,36 @@ fn search_filters_by_sender_and_ignores_unsearchable_input() {
     assert!(store.search_messages("   ", None, 10).unwrap().is_empty());
     assert!(store.search_messages("\"-*", None, 10).unwrap().is_empty());
     assert!(store.search_messages("rep) OR (", None, 10).is_ok());
+}
+
+#[test]
+fn search_filters_by_quoted_multi_word_sender() {
+    let store = Store::open_in_memory().unwrap();
+    store
+        .upsert_messages(&[
+            html_message("c1", "m1", 1, "Ada Example", "<p>report</p>"),
+            html_message("c1", "m2", 2, "Ada Lovelace", "<p>report</p>"),
+            html_message("c1", "m3", 3, "Bob Sample", "<p>Lovelace report</p>"),
+        ])
+        .unwrap();
+    assert_eq!(
+        ids_of(
+            &store
+                .search_messages("from:\"Ada Lovelace\" report", None, 10)
+                .unwrap()
+        ),
+        ["m2"]
+    );
+    assert_eq!(
+        ids_of(&store.search_messages("from:\"Ada Love", None, 10).unwrap()),
+        ["m2"]
+    );
+    assert!(
+        store
+            .search_messages("from:\"\"", None, 10)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

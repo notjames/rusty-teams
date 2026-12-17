@@ -73,20 +73,43 @@ pub(crate) fn backfill(transaction: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Prefix-AND query. `from:name` filters on the sender. `None` when nothing searchable is left.
+/// Prefix-AND query. `from:name` or `from:"first last"` filters on the sender.
+/// `None` when nothing searchable is left.
 fn match_expression(query: &str) -> Option<String> {
-    let terms: Vec<String> = query
-        .split_whitespace()
-        .filter_map(|word| {
-            let (column, text) = match word.strip_prefix(SENDER_FILTER) {
-                Some(rest) => ("sender : ", rest),
-                None => ("", word),
-            };
-            text.chars()
-                .any(char::is_alphanumeric)
-                .then(|| format!("{column}\"{}\"*", text.replace('"', "\"\"")))
-        })
-        .collect();
+    let mut terms = Vec::new();
+    let mut rest = query;
+    while !rest.is_empty() {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        let (column, text) = if let Some(after_prefix) = rest.strip_prefix(SENDER_FILTER) {
+            let after_space = after_prefix.trim_start();
+            let after_at = after_space.strip_prefix('@').unwrap_or(after_space);
+            if let Some(after_quote) = after_at.strip_prefix('"') {
+                let (quoted, remaining) = match after_quote.find('"') {
+                    Some(end) => (&after_quote[..end], &after_quote[end + 1..]),
+                    None => (after_quote, ""),
+                };
+                rest = remaining;
+                ("sender : ", quoted)
+            } else {
+                let end = after_at
+                    .find(char::is_whitespace)
+                    .unwrap_or(after_at.len());
+                rest = &after_at[end..];
+                ("sender : ", &after_at[..end])
+            }
+        } else {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let word = &rest[..end];
+            rest = &rest[end..];
+            ("", word)
+        };
+        if text.chars().any(char::is_alphanumeric) {
+            terms.push(format!("{column}\"{}\"*", text.replace('"', "\"\"")));
+        }
+    }
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
@@ -104,7 +127,8 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT k.conversation_id, k.message_id, m.sender_name, m.created_at,
-                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS})
+                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS}),
+                    m.reply_to_id
              FROM message_search
              JOIN search_keys k ON k.id = message_search.rowid
              JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
@@ -126,6 +150,7 @@ impl Store {
                     sender_name: row.get(2)?,
                     created_at: from_millis(row.get(3)?),
                     snippet: row.get(4)?,
+                    reply_to_id: row.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -145,7 +170,8 @@ impl Store {
         let connection = self.read()?;
         let mut statement = connection.prepare_cached(&format!(
             "SELECT k.conversation_id, k.message_id, m.sender_name, m.created_at,
-                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS})
+                    snippet(message_search, 0, char({}), char({}), '...', {SNIPPET_TOKENS}),
+                    m.reply_to_id
              FROM message_search
              JOIN search_keys k ON k.id = message_search.rowid
              JOIN messages m ON m.conversation_id = k.conversation_id AND m.message_id = k.message_id
@@ -169,6 +195,7 @@ impl Store {
                         sender_name: row.get(2)?,
                         created_at: from_millis(row.get(3)?),
                         snippet: row.get(4)?,
+                        reply_to_id: row.get(5)?,
                     })
                 },
             )?
@@ -214,5 +241,26 @@ mod tests {
     fn expression_drops_punctuation_only_words() {
         assert!(match_expression("- ::").is_none());
         assert!(match_expression("   ").is_none());
+    }
+
+    #[test]
+    fn expression_supports_quoted_multi_word_sender() {
+        assert_eq!(
+            match_expression("from:\"Ada Lovelace\" report").unwrap(),
+            "sender : \"Ada Lovelace\"* \"report\"*"
+        );
+        assert_eq!(
+            match_expression("from: \"Ada Lovelace\" report").unwrap(),
+            "sender : \"Ada Lovelace\"* \"report\"*"
+        );
+        assert_eq!(
+            match_expression("from: @Ada report").unwrap(),
+            "sender : \"Ada\"* \"report\"*"
+        );
+        assert_eq!(
+            match_expression("from:\"Ada Love").unwrap(),
+            "sender : \"Ada Love\"*"
+        );
+        assert!(match_expression("from:\"\"").is_none());
     }
 }

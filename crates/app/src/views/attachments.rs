@@ -44,6 +44,7 @@ pub type ImageOpen = Rc<dyn Fn(&ImageRef, &mut App)>;
 pub struct ImageActions {
     pub open: ImageOpen,
     pub share: Option<ImageShare>,
+    pub retry: Option<ImageOpen>,
 }
 
 #[derive(Clone)]
@@ -147,20 +148,43 @@ fn image_view(
                 })
                 .into_any_element();
         }
+        let failed = directory.image_failed(&image.url);
+        let retry = failed
+            .then(|| open_image.and_then(|actions| actions.retry.clone()))
+            .flatten();
+        let retry_image = image.clone();
         return frame
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(4.))
             .items_center()
             .justify_center()
             .bg(theme::background())
+            .when_some(retry, |frame, retry| {
+                frame
+                    .cursor_pointer()
+                    .hover(|frame| frame.bg(theme::surface_raised()))
+                    .on_click(move |_, _, cx| (retry)(&retry_image, cx))
+            })
             .child(icon(IconName::Image, 24., theme::text_muted()))
             .child(
                 div()
                     .text_size(px(11.))
                     .text_color(theme::text_muted())
-                    .child(tr("attachments.loading_image")),
+                    .child(tr(if failed {
+                        "attachments.image_unavailable"
+                    } else {
+                        "attachments.loading_image"
+                    })),
             )
+            .when(failed, |frame| {
+                frame.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(theme::accent())
+                        .child(tr("attachments.click_to_retry")),
+                )
+            })
             .into_any_element();
     };
     let path = entry.path.clone();
