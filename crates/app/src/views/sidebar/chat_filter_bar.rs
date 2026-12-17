@@ -233,7 +233,15 @@ impl SidebarView {
     }
 
     fn filter_pills(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pills: Vec<AnyElement> = ChatFilterPill::PRIMARY
+        let row1: Vec<AnyElement> = [
+            ChatFilterPill::Unread,
+            ChatFilterPill::Direct,
+            ChatFilterPill::Groups,
+        ]
+        .into_iter()
+        .map(|pill| self.filter_pill(pill, cx).into_any_element())
+        .collect();
+        let row2: Vec<AnyElement> = [ChatFilterPill::Meetings, ChatFilterPill::Done]
             .into_iter()
             .chain(
                 ChatFilterPill::OVERFLOW
@@ -242,12 +250,12 @@ impl SidebarView {
             )
             .map(|pill| self.filter_pill(pill, cx).into_any_element())
             .collect();
-        h_flex()
+        v_flex()
             .debug_selector(|| FILTER_PILLS_TAG.into())
             .px(px(SIDE_INSET))
-            .flex_wrap()
             .gap(px(6.))
-            .children(pills)
+            .child(h_flex().flex_wrap().gap(px(6.)).children(row1))
+            .child(h_flex().flex_wrap().gap(px(6.)).children(row2))
     }
 
     fn filter_pill(&self, pill: ChatFilterPill, cx: &mut Context<Self>) -> impl IntoElement {

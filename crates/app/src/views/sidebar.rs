@@ -399,7 +399,11 @@ pub struct SidebarView {
     channels_scroll: ScrollHandle,
     chat_filter: ChatFilter,
     done_chats: HashSet<String>,
+    hidden_channels: HashSet<String>,
     collapsed_unified: HashSet<&'static str>,
+    selecting_month: Option<String>,
+    selected_days: HashSet<String>,
+    long_press_task: Option<Task<()>>,
     unread_first: bool,
     sort_favorites_by_recent: bool,
     date_group_window: DateGroupWindow,
@@ -512,6 +516,7 @@ impl SidebarView {
         let collapsed_teams = load_collapsed_teams(&state.read(cx).store);
         let chat_filter = load_chat_filter(&state.read(cx).store);
         let done_chats = load_done_chats(&state.read(cx).store);
+        let hidden_channels = load_hidden_channels(&state.read(cx).store);
         let channel_filter = crate::channel_filter::ChannelFilter {
             unread_only: load_channel_unread_only(&state.read(cx).store),
             ..Default::default()
@@ -548,7 +553,11 @@ impl SidebarView {
             channels_scroll: ScrollHandle::new(),
             chat_filter,
             done_chats,
-            collapsed_unified: HashSet::from(["meetings", "archive"]),
+            hidden_channels,
+            collapsed_unified: HashSet::from(["meetings", "archive", "hidden-channels"]),
+            selecting_month: None,
+            selected_days: HashSet::new(),
+            long_press_task: None,
             unread_first,
             sort_favorites_by_recent,
             date_group_window,
@@ -1540,6 +1549,31 @@ impl SidebarView {
             }
         }
         save_done_chats(&self.state.read(cx).store, &self.done_chats);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_hidden_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        if !self.hidden_channels.remove(channel_id) {
+            self.hidden_channels.insert(channel_id.to_owned());
+        }
+        save_hidden_channels(&self.state.read(cx).store, &self.hidden_channels);
+        cx.notify();
+    }
+
+    pub(super) fn set_hidden_channels(
+        &mut self,
+        channel_ids: &[String],
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for channel_id in channel_ids {
+            if hidden {
+                self.hidden_channels.insert(channel_id.clone());
+            } else {
+                self.hidden_channels.remove(channel_id);
+            }
+        }
+        save_hidden_channels(&self.state.read(cx).store, &self.hidden_channels);
         cx.notify();
     }
 
@@ -2802,6 +2836,29 @@ fn save_done_chats(store: &Store, done: &HashSet<String>) {
     let list: Vec<&String> = done.iter().collect();
     if let Ok(json) = serde_json::to_string(&list) {
         let _ = store.set_meta(EXPERIMENTAL_DONE_CHATS_META_KEY, &json);
+    }
+}
+
+const EXPERIMENTAL_HIDDEN_CHANNELS_META_KEY: &str = "experimental_hidden_channels";
+
+fn load_hidden_channels(store: &Store) -> HashSet<String> {
+    let Some(raw) = store
+        .meta(EXPERIMENTAL_HIDDEN_CHANNELS_META_KEY)
+        .ok()
+        .flatten()
+    else {
+        return HashSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn save_hidden_channels(store: &Store, hidden: &HashSet<String>) {
+    let list: Vec<&String> = hidden.iter().collect();
+    if let Ok(json) = serde_json::to_string(&list) {
+        let _ = store.set_meta(EXPERIMENTAL_HIDDEN_CHANNELS_META_KEY, &json);
     }
 }
 

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{Datelike as _, Duration, Utc};
+use chrono::{Datelike as _, Duration, Local, Utc};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -57,6 +57,38 @@ impl SidebarView {
         cx.notify();
     }
 
+    fn start_month_long_press(&mut self, month_key: String, cx: &mut Context<Self>) {
+        self.long_press_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(450))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.selecting_month = Some(month_key.clone());
+                this.selected_days.clear();
+                this.date_group_overrides.insert(month_key, true);
+                this.long_press_task = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn cancel_month_long_press(&mut self) {
+        self.long_press_task = None;
+    }
+
+    fn toggle_day_selection(&mut self, day_key: &str, cx: &mut Context<Self>) {
+        if !self.selected_days.remove(day_key) {
+            self.selected_days.insert(day_key.to_owned());
+        }
+        cx.notify();
+    }
+
+    fn clear_day_selection(&mut self, cx: &mut Context<Self>) {
+        self.selecting_month = None;
+        self.selected_days.clear();
+        cx.notify();
+    }
+
     pub(super) fn unified_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let show_done = self.chat_filter.has(ChatFilterPill::Done);
         let only_unread = self.chat_filter.has(ChatFilterPill::Unread);
@@ -66,7 +98,7 @@ impl SidebarView {
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
 
-        let (selected, menu_context, teams, dms, meetings, done_list) = {
+        let (selected, menu_context, teams, hidden_teams, dms, meetings, done_list) = {
             let state = self.state.read(cx);
             let selected = state
                 .selection
@@ -80,30 +112,54 @@ impl SidebarView {
                 .iter()
                 .map(String::as_str)
                 .collect();
+            let channels_unread_only = self.channel_filter.unread_only;
             let mut teams: Vec<UnifiedTeam> = Vec::new();
+            let mut hidden_teams: Vec<UnifiedTeam> = Vec::new();
             for entry in &state.sidebar.teams {
-                let mut team_channels = Vec::new();
-                collect_team_channels(entry, &pinned_set, query, false, &mut team_channels);
-                if team_channels.is_empty() {
-                    continue;
+                let mut all_channels = Vec::new();
+                collect_team_channels(
+                    entry,
+                    &pinned_set,
+                    query,
+                    channels_unread_only,
+                    &mut all_channels,
+                );
+                let (mut hid, mut vis): (Vec<UnifiedChannel>, Vec<UnifiedChannel>) = all_channels
+                    .into_iter()
+                    .partition(|ch| self.hidden_channels.contains(&ch.channel.id));
+                let sort_ch = |list: &mut Vec<UnifiedChannel>| {
+                    list.sort_by(|a, b| {
+                        b.pinned.cmp(&a.pinned).then_with(|| {
+                            a.channel
+                                .name
+                                .to_lowercase()
+                                .cmp(&b.channel.name.to_lowercase())
+                        })
+                    });
+                };
+                sort_ch(&mut vis);
+                sort_ch(&mut hid);
+                if !vis.is_empty() {
+                    let unread = vis.iter().any(|c| c.unread);
+                    teams.push(UnifiedTeam {
+                        team_id: entry.team.id.clone(),
+                        team_name: entry.team.name.clone(),
+                        unread,
+                        channels: vis,
+                    });
                 }
-                team_channels.sort_by(|a, b| {
-                    b.pinned.cmp(&a.pinned).then_with(|| {
-                        a.channel
-                            .name
-                            .to_lowercase()
-                            .cmp(&b.channel.name.to_lowercase())
-                    })
-                });
-                let unread = team_channels.iter().any(|c| c.unread);
-                teams.push(UnifiedTeam {
-                    team_id: entry.team.id.clone(),
-                    team_name: entry.team.name.clone(),
-                    unread,
-                    channels: team_channels,
-                });
+                if !hid.is_empty() {
+                    let unread = hid.iter().any(|c| c.unread);
+                    hidden_teams.push(UnifiedTeam {
+                        team_id: entry.team.id.clone(),
+                        team_name: entry.team.name.clone(),
+                        unread,
+                        channels: hid,
+                    });
+                }
             }
             teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
+            hidden_teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
 
             let mut dms: Vec<ChatRecord> = Vec::new();
             let mut meetings: Vec<ChatRecord> = Vec::new();
@@ -162,47 +218,220 @@ impl SidebarView {
             // Meetings are always sorted strictly by timestamp (newest first).
             meetings.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
             sort_chats(&mut done_list);
-            (selected, menu_context, teams, dms, meetings, done_list)
+            (selected, menu_context, teams, hidden_teams, dms, meetings, done_list)
         };
 
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
 
-        // 1. Teams Channels section (hierarchical: Team -> Channels, always above filter pills)
+        let cobalt = rgb(0x2563eb);
+        let rust = theme::accent_text();
+
+        // Thick cobalt blue separator line below the top filter box
+        list = list.child(div().w_full().h(px(2.)).bg(cobalt));
+
+        // Static "Teams Channels" heading (rust color) + rust underline
         let total_channels: usize = teams.iter().map(|t| t.channels.len()).sum();
-        list = list.child(self.unified_section_header(
+        let channels_unread_only = self.channel_filter.unread_only;
+        list = list.child(
+            div()
+                .mt(px(14.))
+                .px(px(16.))
+                .pb(px(4.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rust)
+                .child("Teams Channels"),
+        );
+        list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
+
+        // Select buttons (All / Unread) + breathing room below
+        let all_sidebar = sidebar_entity.clone();
+        let unread_sidebar = sidebar_entity.clone();
+        list = list.child(
+            h_flex()
+                .px(px(16.))
+                .pb(px(12.))
+                .gap(px(6.))
+                .child(
+                    div()
+                        .id("unified-channels-all")
+                        .h(px(22.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .text_size(px(11.))
+                        .cursor_pointer()
+                        .when(!channels_unread_only, |el| {
+                            el.bg(theme::accent()).text_color(theme::on_accent())
+                        })
+                        .when(channels_unread_only, |el| {
+                            el.bg(theme::surface_raised())
+                                .text_color(theme::text_soft())
+                                .hover(|el| el.bg(theme::border_strong()))
+                        })
+                        .child("All")
+                        .on_click(move |_, _, cx| {
+                            all_sidebar.update(cx, |this, cx| {
+                                if this.channel_filter.unread_only {
+                                    this.channel_filter.unread_only = false;
+                                    super::save_channel_unread_only(
+                                        &this.state.read(cx).store,
+                                        false,
+                                    );
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                )
+                .child(
+                    div()
+                        .id("unified-channels-unread")
+                        .h(px(22.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .text_size(px(11.))
+                        .cursor_pointer()
+                        .when(channels_unread_only, |el| {
+                            el.bg(theme::accent()).text_color(theme::on_accent())
+                        })
+                        .when(!channels_unread_only, |el| {
+                            el.bg(theme::surface_raised())
+                                .text_color(theme::text_soft())
+                                .hover(|el| el.bg(theme::border_strong()))
+                        })
+                        .child("Unread")
+                        .on_click(move |_, _, cx| {
+                            unread_sidebar.update(cx, |this, cx| {
+                                if !this.channel_filter.unread_only {
+                                    this.channel_filter.unread_only = true;
+                                    super::save_channel_unread_only(
+                                        &this.state.read(cx).store,
+                                        true,
+                                    );
+                                    cx.notify();
+                                }
+                            });
+                        }),
+                ),
+        );
+
+        // Folded "CHANNELS" section (hierarchical: Team -> Channels, cobalt blue title)
+        list = list.child(self.unified_section_header_colored(
             "channels",
-            "Teams Channels",
+            "CHANNELS",
             total_channels,
+            !self.collapsed_unified.contains("channels"),
+            Some(cobalt.into()),
             cx,
         ));
         if !self.collapsed_unified.contains("channels") {
             if teams.is_empty() {
-                list = list.child(empty_hint("No matching channels"));
+                list = list.child(empty_hint(if channels_unread_only {
+                    "No unread channels"
+                } else {
+                    "No matching channels"
+                }));
             } else {
                 for team in &teams {
                     let expanded = searching || !self.collapsed_teams.contains(&team.team_id);
-                    list = list.child(self.unified_team_header(team, expanded, cx));
+                    list = list.child(self.unified_team_header(
+                        team,
+                        expanded,
+                        true,
+                        &sidebar_entity,
+                        "chan",
+                        cx,
+                    ));
                     if !expanded {
                         continue;
                     }
                     for ch in &team.channels {
                         let is_sel = selected == Some(Selection::Channel(ch.channel.id.clone()));
-                        list = list.child(self.unified_channel_row(ch, is_sel, "chan"));
+                        list = list.child(self.unified_channel_row(
+                            ch,
+                            is_sel,
+                            &sidebar_entity,
+                            "chan",
+                        ));
                     }
                 }
             }
         }
 
-        // 2. Filter pills placed right above Direct Messages
+        // Hidden channels section (separated by a line, like Archive)
+        let total_hidden_channels: usize = hidden_teams.iter().map(|t| t.channels.len()).sum();
+        if total_hidden_channels > 0 {
+            let hidden_expanded = searching || !self.collapsed_unified.contains("hidden-channels");
+            list = list.child(
+                v_flex()
+                    .w_full()
+                    .mt(px(8.))
+                    .pt(px(4.))
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .child(self.unified_subdued_section_header(
+                        "hidden-channels",
+                        "HIDDEN",
+                        total_hidden_channels,
+                        hidden_expanded,
+                        cx,
+                    )),
+            );
+            if hidden_expanded {
+                for team in &hidden_teams {
+                    let expanded = searching || !self.collapsed_teams.contains(&team.team_id);
+                    list = list.child(self.unified_team_header(
+                        team,
+                        expanded,
+                        false,
+                        &sidebar_entity,
+                        "hid",
+                        cx,
+                    ));
+                    if !expanded {
+                        continue;
+                    }
+                    for ch in &team.channels {
+                        let is_sel = selected == Some(Selection::Channel(ch.channel.id.clone()));
+                        list = list.child(self.unified_channel_row(
+                            ch,
+                            is_sel,
+                            &sidebar_entity,
+                            "hid",
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Separator between Teams Channels and Direct Messages (matches top cobalt line)
         list = list.child(
             div()
-                .mt(px(10.))
-                .pt(px(8.))
-                .border_t_1()
-                .border_color(theme::border())
-                .child(self.filter_pills_bar(cx)),
+                .mt(px(14.))
+                .w_full()
+                .h(px(2.))
+                .bg(cobalt),
         );
+
+        // Static "Direct Messages" heading + rust separation line
+        list = list.child(
+            div()
+                .mt(px(12.))
+                .px(px(16.))
+                .pb(px(4.))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rust)
+                .child("Direct Messages"),
+        );
+        list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
+
+        // Select buttons for Direct Messages + breathing room below
+        list = list.child(div().pb(px(8.)).child(self.filter_pills_bar(cx)));
 
         if show_done {
             list = list.child(self.unified_archive_section(
@@ -216,23 +445,61 @@ impl SidebarView {
                 cx,
             ));
         } else {
-            // 3. DIRECT MESSAGES section (sorted & date-folded like the standard sidebar)
+            // 3. Messages section (sorted & date-folded like the standard sidebar)
             if !only_meetings {
-                let label = if only_direct {
-                    "DIRECT MESSAGES"
-                } else if only_groups {
-                    "GROUP CHATS"
+                let label = if only_groups {
+                                "GROUP MESSAGES"
+                            } else {
+                                "MESSAGES"
+                            };
+                let dm_expanded = !self.collapsed_unified.contains("dms");
+                let now = Utc::now();
+                let dm_years = if self.date_group_window != DateGroupWindow::Off {
+                    group_chats_by_year_month(&dms, now, self.date_group_window)
                 } else {
-                    "DIRECT MESSAGES"
+                    Vec::new()
                 };
-                list = list.child(self.unified_section_header("dms", label, dms.len(), cx));
-                if !self.collapsed_unified.contains("dms") {
+                let dm_year_keys: Vec<String> = dm_years.iter().map(|y| y.key.clone()).collect();
+                let any_dm_year_expanded = dm_years.iter().any(|y| {
+                    self.date_group_overrides
+                        .get(&y.key)
+                        .copied()
+                        .unwrap_or(y.default_expanded)
+                });
+                let dm_sec_btn = (dm_expanded && !dm_year_keys.is_empty()).then(|| {
+                    fold_children_button(
+                        "dm-fold-years".to_owned(),
+                        dm_year_keys,
+                        any_dm_year_expanded,
+                        &sidebar_entity,
+                    )
+                });
+                list = list.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(
+                            self.unified_section_header_colored(
+                                "dms",
+                                if only_groups {
+                                    "GROUP MESSAGES"
+                                } else {
+                                    "MESSAGES"
+                                },
+                                dms.len(),
+                                dm_expanded,
+                                Some(cobalt.into()),
+                                cx,
+                            ),
+                        ))
+                        .children(dm_sec_btn),
+                );
+                if dm_expanded {
                     if dms.is_empty() {
                         list = list.child(empty_hint("No active conversations"));
                     } else if self.date_group_window != DateGroupWindow::Off {
                         let force_expand = searching || only_unread;
-                        let now = Utc::now();
-                        for year in group_chats_by_year_month(&dms, now, self.date_group_window) {
+                        for year in dm_years {
                             let year_expanded = force_expand
                                 || self
                                     .date_group_overrides
@@ -244,7 +511,15 @@ impl SidebarView {
                                 .iter()
                                 .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
                                 .collect();
-                            list = list.child(self.unified_date_group_header(
+                            let month_keys: Vec<String> =
+                                year.months.iter().map(|m| m.key.clone()).collect();
+                            let any_month_expanded = year.months.iter().any(|m| {
+                                self.date_group_overrides
+                                    .get(&m.key)
+                                    .copied()
+                                    .unwrap_or(m.default_expanded)
+                            });
+                            let year_header = self.unified_date_group_header(
                                 year.key.clone(),
                                 year.label,
                                 year_expanded,
@@ -254,7 +529,56 @@ impl SidebarView {
                                 true,
                                 &sidebar_entity,
                                 cx,
-                            ));
+                            );
+                            let year_toggle_btn = if year_expanded && !month_keys.is_empty() {
+                                let btn_sidebar = sidebar_entity.clone();
+                                let btn_keys = month_keys.clone();
+                                let target_expanded = !any_month_expanded;
+                                let symbol = if any_month_expanded { "−" } else { "+" };
+                                Some(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "dm-fold-months-{}",
+                                            year.key
+                                        )))
+                                        .w(px(20.))
+                                        .h(px(20.))
+                                        .mr(px(10.))
+                                        .flex()
+                                        .flex_none()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(4.))
+                                        .cursor_pointer()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text_muted())
+                                        .hover(|el| {
+                                            el.bg(theme::popup_hover())
+                                                .text_color(theme::text())
+                                        })
+                                        .child(symbol)
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            btn_sidebar.update(cx, |this, cx| {
+                                                this.set_date_group_overrides(
+                                                    &btn_keys,
+                                                    target_expanded,
+                                                    cx,
+                                                );
+                                            });
+                                        }),
+                                )
+                            } else {
+                                None
+                            };
+                            list = list.child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .child(div().flex_1().min_w_0().child(year_header))
+                                    .children(year_toggle_btn),
+                            );
                             if !year_expanded {
                                 continue;
                             }
@@ -314,21 +638,53 @@ impl SidebarView {
             if !only_direct && !only_groups && (!meetings.is_empty() || only_meetings) {
                 let expanded =
                     only_meetings || searching || !self.collapsed_unified.contains("meetings");
-                list = list.child(self.unified_section_header_state(
-                    "meetings",
-                    "MEETINGS",
-                    meetings.len(),
-                    expanded,
-                    cx,
-                ));
+                let now = Utc::now();
+                let mtg_years = if self.date_group_window != DateGroupWindow::Off {
+                    group_chats_by_year_month(&meetings, now, self.date_group_window)
+                } else {
+                    Vec::new()
+                };
+                let mtg_year_keys: Vec<String> = mtg_years
+                    .iter()
+                    .map(|y| format!("mtg-{}", y.key))
+                    .collect();
+                let any_mtg_year_expanded = mtg_years.iter().any(|y| {
+                    let yk = format!("mtg-{}", y.key);
+                    self.date_group_overrides
+                        .get(&yk)
+                        .copied()
+                        .unwrap_or(y.default_expanded)
+                });
+                let mtg_sec_btn = (expanded && !mtg_year_keys.is_empty()).then(|| {
+                    fold_children_button(
+                        "mtg-fold-years".to_owned(),
+                        mtg_year_keys,
+                        any_mtg_year_expanded,
+                        &sidebar_entity,
+                    )
+                });
+                list = list.child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .child(div().flex_1().min_w_0().child(
+                            self.unified_section_header_colored(
+                                "meetings",
+                                "MEETINGS",
+                                meetings.len(),
+                                expanded,
+                                Some(cobalt.into()),
+                                cx,
+                            ),
+                        ))
+                        .children(mtg_sec_btn),
+                );
                 if expanded {
                     if meetings.is_empty() {
                         list = list.child(empty_hint("No meeting chats"));
                     } else if self.date_group_window != DateGroupWindow::Off {
                         let force_expand = searching || only_unread;
-                        let now = Utc::now();
-                        for year in group_chats_by_year_month(&meetings, now, self.date_group_window)
-                        {
+                        for year in mtg_years {
                             let year_key = format!("mtg-{}", year.key);
                             let year_expanded = force_expand
                                 || self
@@ -341,8 +697,20 @@ impl SidebarView {
                                 .iter()
                                 .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
                                 .collect();
-                            list = list.child(self.unified_date_group_header(
-                                year_key,
+                            let month_keys: Vec<String> = year
+                                .months
+                                .iter()
+                                .map(|m| format!("mtg-{}", m.key))
+                                .collect();
+                            let any_month_expanded = year.months.iter().any(|m| {
+                                let mk = format!("mtg-{}", m.key);
+                                self.date_group_overrides
+                                    .get(&mk)
+                                    .copied()
+                                    .unwrap_or(m.default_expanded)
+                            });
+                            let mtg_year_header = self.unified_date_group_header(
+                                year_key.clone(),
                                 year.label,
                                 year_expanded,
                                 year.unread_chats,
@@ -351,7 +719,22 @@ impl SidebarView {
                                 true,
                                 &sidebar_entity,
                                 cx,
-                            ));
+                            );
+                            let mtg_year_btn = (year_expanded && !month_keys.is_empty()).then(|| {
+                                fold_children_button(
+                                    format!("mtg-fold-months-{year_key}"),
+                                    month_keys,
+                                    any_month_expanded,
+                                    &sidebar_entity,
+                                )
+                            });
+                            list = list.child(
+                                h_flex()
+                                    .w_full()
+                                    .items_center()
+                                    .child(div().flex_1().min_w_0().child(mtg_year_header))
+                                    .children(mtg_year_btn),
+                            );
                             if !year_expanded {
                                 continue;
                             }
@@ -375,18 +758,123 @@ impl SidebarView {
                                         .copied()
                                         .unwrap_or(d.default_expanded)
                                 });
-                                let month_header = self.unified_date_group_header(
-                                    month_key.clone(),
-                                    month.label.to_owned(),
-                                    month_expanded,
-                                    month.unread_chats,
-                                    true,
-                                    month_chat_ids,
-                                    true,
-                                    &sidebar_entity,
-                                    cx,
-                                );
-                                let toggle_btn = if month_expanded && !days.is_empty() {
+                                let is_selecting_month =
+                                    self.selecting_month.as_deref() == Some(month_key.as_str());
+                                let month_header = div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .on_mouse_down(MouseButton::Left, {
+                                        let lp_sidebar = sidebar_entity.clone();
+                                        let lp_key = month_key.clone();
+                                        move |_, _, cx| {
+                                            lp_sidebar.update(cx, |this, cx| {
+                                                this.start_month_long_press(lp_key.clone(), cx);
+                                            });
+                                        }
+                                    })
+                                    .on_mouse_up(MouseButton::Left, {
+                                        let lp_sidebar = sidebar_entity.clone();
+                                        move |_, _, cx| {
+                                            lp_sidebar.update(cx, |this, _| {
+                                                this.cancel_month_long_press();
+                                            });
+                                        }
+                                    })
+                                    .child(self.unified_date_group_header(
+                                        month_key.clone(),
+                                        month.label.to_owned(),
+                                        month_expanded,
+                                        month.unread_chats,
+                                        true,
+                                        month_chat_ids,
+                                        true,
+                                        &sidebar_entity,
+                                        cx,
+                                    ));
+                                let archive_selected_btn = if is_selecting_month {
+                                    let selected_ids: Vec<String> = days
+                                        .iter()
+                                        .filter(|d| {
+                                            self.selected_days
+                                                .contains(&format!("mtg-{}", d.key))
+                                        })
+                                        .flat_map(|d| d.chats.iter().map(|c| c.id.clone()))
+                                        .collect();
+                                    let has_selection = !selected_ids.is_empty();
+                                    let btn_sidebar = sidebar_entity.clone();
+                                    let cancel_sidebar = sidebar_entity.clone();
+                                    Some(
+                                        h_flex()
+                                            .mr(px(8.))
+                                            .gap(px(4.))
+                                            .items_center()
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "mtg-archive-sel-{month_key}"
+                                                    )))
+                                                    .h(px(20.))
+                                                    .px(px(6.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .rounded(px(4.))
+                                                    .text_size(px(11.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .when(has_selection, |el| {
+                                                        el.bg(theme::accent())
+                                                            .text_color(theme::on_accent())
+                                                            .cursor_pointer()
+                                                    })
+                                                    .when(!has_selection, |el| {
+                                                        el.bg(theme::surface_raised())
+                                                            .text_color(theme::text_faint())
+                                                    })
+                                                    .child("Archive Selected")
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        if !selected_ids.is_empty() {
+                                                            btn_sidebar.update(cx, |this, cx| {
+                                                                this.set_done_chats(
+                                                                    &selected_ids,
+                                                                    true,
+                                                                    cx,
+                                                                );
+                                                                this.clear_day_selection(cx);
+                                                            });
+                                                        }
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "mtg-archive-cancel-{month_key}"
+                                                    )))
+                                                    .w(px(18.))
+                                                    .h(px(18.))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .rounded(px(4.))
+                                                    .cursor_pointer()
+                                                    .text_size(px(12.))
+                                                    .text_color(theme::text_muted())
+                                                    .hover(|el| el.bg(theme::popup_hover()))
+                                                    .child("×")
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        cancel_sidebar.update(cx, |this, cx| {
+                                                            this.clear_day_selection(cx);
+                                                        });
+                                                    }),
+                                            ),
+                                    )
+                                } else {
+                                    None
+                                };
+                                let toggle_btn = if !is_selecting_month
+                                    && month_expanded
+                                    && !days.is_empty()
+                                {
                                     let btn_sidebar = sidebar_entity.clone();
                                     let btn_keys = day_keys.clone();
                                     let target_expanded = !any_day_expanded;
@@ -431,7 +919,8 @@ impl SidebarView {
                                     h_flex()
                                         .w_full()
                                         .items_center()
-                                        .child(div().flex_1().min_w_0().child(month_header))
+                                        .child(month_header)
+                                        .children(archive_selected_btn)
                                         .children(toggle_btn),
                                 );
                                 if !month_expanded {
@@ -447,19 +936,70 @@ impl SidebarView {
                                             .unwrap_or(day.default_expanded);
                                     let day_chat_ids: Vec<String> =
                                         day.chats.iter().map(|c| c.id.clone()).collect();
-                                    list = list.child(div().pl(px(10.)).child(
-                                        self.unified_date_group_header(
-                                            day_key,
-                                            day.label,
-                                            day_expanded,
-                                            day.unread_chats,
-                                            true,
-                                            day_chat_ids,
-                                            true,
-                                            &sidebar_entity,
-                                            cx,
-                                        ),
-                                    ));
+                                    let radio = if is_selecting_month {
+                                        let checked = self.selected_days.contains(&day_key);
+                                        let r_sidebar = sidebar_entity.clone();
+                                        let r_key = day_key.clone();
+                                        Some(
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "mtg-radio-{day_key}"
+                                                )))
+                                                .ml(px(16.))
+                                                .size(px(14.))
+                                                .flex()
+                                                .flex_none()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_full()
+                                                .border_1()
+                                                .cursor_pointer()
+                                                .when(checked, |el| {
+                                                    el.border_color(theme::accent())
+                                                        .bg(theme::accent())
+                                                        .child(
+                                                            div()
+                                                                .size(px(6.))
+                                                                .rounded_full()
+                                                                .bg(theme::on_accent()),
+                                                        )
+                                                })
+                                                .when(!checked, |el| {
+                                                    el.border_color(theme::text_muted())
+                                                })
+                                                .on_click(move |_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    r_sidebar.update(cx, |this, cx| {
+                                                        this.toggle_day_selection(&r_key, cx);
+                                                    });
+                                                }),
+                                        )
+                                    } else {
+                                        None
+                                    };
+                                    list = list.child(
+                                        h_flex()
+                                            .w_full()
+                                            .items_center()
+                                            .children(radio)
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .when(!is_selecting_month, |el| el.pl(px(10.)))
+                                                    .child(self.unified_date_group_header(
+                                                        day_key,
+                                                        day.label,
+                                                        day_expanded,
+                                                        day.unread_chats,
+                                                        true,
+                                                        day_chat_ids,
+                                                        true,
+                                                        &sidebar_entity,
+                                                        cx,
+                                                    )),
+                                            ),
+                                    );
                                     if !day_expanded {
                                         continue;
                                     }
@@ -542,7 +1082,7 @@ impl SidebarView {
                 .border_t_1()
                 .border_color(theme::border());
         }
-        section = section.child(self.unified_section_header_state(
+        section = section.child(self.unified_subdued_section_header(
             "archive",
             "ARCHIVE",
             archived.len(),
@@ -573,19 +1113,45 @@ impl SidebarView {
                     }
                     let sub_expanded =
                         force_expand || !self.collapsed_unified.contains(sub_key);
+                    let archive_years = group_chats_by_year_month(&group_chats, now, window);
+                    let archive_year_keys: Vec<String> = archive_years
+                        .iter()
+                        .map(|y| format!("{sub_key}-{}", y.key))
+                        .collect();
+                    let any_arch_year_expanded = archive_years.iter().any(|y| {
+                        let yk = format!("{sub_key}-{}", y.key);
+                        self.date_group_overrides
+                            .get(&yk)
+                            .copied()
+                            .unwrap_or(y.default_expanded)
+                    });
+                    let sub_btn = (sub_expanded && !archive_year_keys.is_empty()).then(|| {
+                        fold_children_button(
+                            format!("arch-fold-years-{sub_key}"),
+                            archive_year_keys,
+                            any_arch_year_expanded,
+                            sidebar_entity,
+                        )
+                    });
                     section = section.child(
-                        div().pl(px(8.)).child(self.unified_section_header_state(
-                            sub_key,
-                            sub_label,
-                            group_chats.len(),
-                            sub_expanded,
-                            cx,
-                        )),
+                        h_flex()
+                            .w_full()
+                            .items_center()
+                            .child(div().flex_1().min_w_0().pl(px(8.)).child(
+                                self.unified_section_header_state(
+                                    sub_key,
+                                    sub_label,
+                                    group_chats.len(),
+                                    sub_expanded,
+                                    cx,
+                                ),
+                            ))
+                            .children(sub_btn),
                     );
                     if !sub_expanded {
                         continue;
                     }
-                    for year in group_chats_by_year_month(&group_chats, now, window) {
+                    for year in archive_years {
                         let year_key = format!("{sub_key}-{}", year.key);
                         let year_expanded = force_expand
                             || self
@@ -598,8 +1164,20 @@ impl SidebarView {
                             .iter()
                             .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
                             .collect();
-                        section = section.child(self.unified_date_group_header(
-                            year_key,
+                        let arch_month_keys: Vec<String> = year
+                            .months
+                            .iter()
+                            .map(|m| format!("{sub_key}-{}", m.key))
+                            .collect();
+                        let any_arch_month_expanded = year.months.iter().any(|m| {
+                            let mk = format!("{sub_key}-{}", m.key);
+                            self.date_group_overrides
+                                .get(&mk)
+                                .copied()
+                                .unwrap_or(m.default_expanded)
+                        });
+                        let arch_year_header = self.unified_date_group_header(
+                            year_key.clone(),
                             year.label,
                             year_expanded,
                             year.unread_chats,
@@ -608,7 +1186,23 @@ impl SidebarView {
                             false,
                             sidebar_entity,
                             cx,
-                        ));
+                        );
+                        let arch_year_btn =
+                            (year_expanded && !arch_month_keys.is_empty()).then(|| {
+                                fold_children_button(
+                                    format!("arch-fold-months-{year_key}"),
+                                    arch_month_keys,
+                                    any_arch_month_expanded,
+                                    sidebar_entity,
+                                )
+                            });
+                        section = section.child(
+                            h_flex()
+                                .w_full()
+                                .items_center()
+                                .child(div().flex_1().min_w_0().child(arch_year_header))
+                                .children(arch_year_btn),
+                        );
                         if !year_expanded {
                             continue;
                         }
@@ -718,11 +1312,24 @@ impl SidebarView {
         expanded: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.unified_section_header_colored(key, label, count, expanded, None, cx)
+    }
+
+    fn unified_section_header_colored(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        count: usize,
+        expanded: bool,
+        title_color: Option<Hsla>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let chevron = if expanded {
             IconName::ChevronDown
         } else {
             IconName::ChevronRight
         };
+        let label_color = title_color.unwrap_or_else(theme::text_muted);
         h_flex()
             .id(SharedString::from(format!("unified-sec-{key}")))
             .h(px(SECTION_HEADER_HEIGHT))
@@ -732,12 +1339,12 @@ impl SidebarView {
             .items_center()
             .cursor_pointer()
             .hover(|row| row.text_color(theme::text()))
-            .child(icon(chevron, 12., theme::text_muted()))
+            .child(icon(chevron, 12., label_color))
             .child(
                 div()
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text_muted())
+                    .text_color(label_color)
                     .child(label),
             )
             .when(count > 0, |row| {
@@ -754,9 +1361,11 @@ impl SidebarView {
             .into_any_element()
     }
 
-    fn unified_team_header(
+    fn unified_subdued_section_header(
         &self,
-        team: &UnifiedTeam,
+        key: &'static str,
+        label: &'static str,
+        count: usize,
         expanded: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -765,9 +1374,72 @@ impl SidebarView {
         } else {
             IconName::ChevronRight
         };
-        let toggle_id = team.team_id.clone();
+        let subdued: Hsla = rgb(0x4b5563).into();
         h_flex()
-            .id(SharedString::from(format!("unified-team-{}", team.team_id)))
+            .id(SharedString::from(format!("unified-sec-{key}")))
+            .h(px(SECTION_HEADER_HEIGHT - 2.))
+            .mt(px(6.))
+            .px(px(12.))
+            .gap(px(5.))
+            .items_center()
+            .cursor_pointer()
+            .hover(|row| row.text_color(theme::text_muted()))
+            .child(icon(chevron, 10., subdued))
+            .child(
+                div()
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(subdued)
+                    .child(label),
+            )
+            .when(count > 0, |row| {
+                row.child(
+                    div()
+                        .text_size(px(10.))
+                        .text_color(subdued)
+                        .child(count.to_string()),
+                )
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_unified_section(key, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn unified_team_header(
+        &self,
+        team: &UnifiedTeam,
+        expanded: bool,
+        hide_action: bool,
+        sidebar: &Entity<Self>,
+        scope: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chevron = if expanded {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        let toggle_id = team.team_id.clone();
+        let team_channel_ids: Vec<String> =
+            team.channels.iter().map(|c| c.channel.id.clone()).collect();
+        let count = team_channel_ids.len();
+        let menu_label = if hide_action {
+            format!("Hide all in {} ({count})", team.team_name)
+        } else {
+            format!("Unhide all in {} ({count})", team.team_name)
+        };
+        let glyph = if hide_action {
+            IconName::EyeOff
+        } else {
+            IconName::Eye
+        };
+        let menu_sidebar = sidebar.clone();
+        h_flex()
+            .id(SharedString::from(format!(
+                "unified-{scope}-team-{}",
+                team.team_id
+            )))
             .h(px(COMPACT_ROW_HEIGHT))
             .mx(px(8.))
             .px(px(6.))
@@ -803,6 +1475,19 @@ impl SidebarView {
                 super::save_collapsed_teams(&this.state.read(cx).store, &this.collapsed_teams);
                 cx.notify();
             }))
+            .context_menu(move |popup, _, _| {
+                let menu_sidebar = menu_sidebar.clone();
+                let team_channel_ids = team_channel_ids.clone();
+                popup.item(
+                    PopupMenuItem::new(menu_label.clone())
+                        .icon(menu_icon(glyph))
+                        .on_click(move |_, _, cx| {
+                            menu_sidebar.update(cx, |this, cx| {
+                                this.set_hidden_channels(&team_channel_ids, hide_action, cx);
+                            });
+                        }),
+                )
+            })
             .into_any_element()
     }
 
@@ -810,12 +1495,16 @@ impl SidebarView {
         &self,
         item: &UnifiedChannel,
         selected: bool,
+        sidebar: &Entity<Self>,
         scope: &str,
     ) -> AnyElement {
         let state = self.state.clone();
         let menu_state = self.state.clone();
         let channel_id = item.channel.id.clone();
         let menu_channel_id = item.channel.id.clone();
+        let hide_channel_id = item.channel.id.clone();
+        let is_hidden = self.hidden_channels.contains(&hide_channel_id);
+        let hide_sidebar = sidebar.clone();
         let notifications = item.notifications.clone();
         let selection = Selection::Channel(channel_id);
         let text_color = if selected || item.unread {
@@ -875,6 +1564,18 @@ impl SidebarView {
                 state.update(cx, |state, cx| state.select(selection, cx));
             })
             .context_menu(move |popup, window, cx| {
+                let label = if is_hidden {
+                    "Unhide (move to Channels)"
+                } else {
+                    "Hide (local)"
+                };
+                let glyph = if is_hidden {
+                    IconName::Eye
+                } else {
+                    IconName::EyeOff
+                };
+                let hide_sidebar = hide_sidebar.clone();
+                let hide_channel_id = hide_channel_id.clone();
                 channel_menu(
                     popup,
                     window,
@@ -882,6 +1583,16 @@ impl SidebarView {
                     menu_state.clone(),
                     &menu_channel_id,
                     notifications.clone(),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(label)
+                        .icon(menu_icon(glyph))
+                        .on_click(move |_, _, cx| {
+                            hide_sidebar.update(cx, |this, cx| {
+                                this.toggle_hidden_channel(&hide_channel_id, cx);
+                            });
+                        }),
                 )
             })
             .into_any_element()
@@ -1109,14 +1820,22 @@ fn group_chats_by_year_month(
     now: chrono::DateTime<Utc>,
     window: DateGroupWindow,
 ) -> Vec<UnifiedYearGroup> {
+    let now_local = now.with_timezone(&Local);
     let cutoff = now - Duration::days(30);
+    // Year 0 / month 0 holds chats without a cached last_message_at timestamp.
     let mut by_year: BTreeMap<i32, BTreeMap<u32, Vec<ChatRecord>>> = BTreeMap::new();
     for chat in chats {
-        let dt = chat.last_message_at.unwrap_or(now);
+        let (year, month) = match chat.last_message_at {
+            Some(dt) => {
+                let local = dt.with_timezone(&Local);
+                (local.year(), local.month())
+            }
+            None => (0, 0),
+        };
         by_year
-            .entry(dt.year())
+            .entry(year)
             .or_default()
-            .entry(dt.month())
+            .entry(month)
             .or_default()
             .push(chat.clone());
     }
@@ -1132,19 +1851,25 @@ fn group_chats_by_year_month(
                 .map(|(month, items)| {
                     let unread_chats = items.iter().filter(|c| c.unread).count() as u32;
                     year_unread += unread_chats;
-                    let default_expanded = match window {
-                        DateGroupWindow::ThisMonth => year == now.year() && month == now.month(),
-                        DateGroupWindow::Last30Days => items
-                            .iter()
-                            .any(|c| c.last_message_at.is_some_and(|dt| dt >= cutoff)),
-                        DateGroupWindow::Off => true,
+                    let default_expanded = if year == 0 {
+                        false
+                    } else {
+                        match window {
+                            DateGroupWindow::ThisMonth => {
+                                year == now_local.year() && month == now_local.month()
+                            }
+                            DateGroupWindow::Last30Days => items
+                                .iter()
+                                .any(|c| c.last_message_at.is_some_and(|dt| dt >= cutoff)),
+                            DateGroupWindow::Off => true,
+                        }
                     };
                     if default_expanded {
                         year_expanded = true;
                     }
                     UnifiedMonthGroup {
                         key: format!("unified-{year}-{month:02}"),
-                        label: month_name(month),
+                        label: if month == 0 { "No date yet" } else { month_name(month) },
                         default_expanded,
                         unread_chats,
                         chats: items,
@@ -1153,7 +1878,11 @@ fn group_chats_by_year_month(
                 .collect();
             UnifiedYearGroup {
                 key: format!("unified-{year}"),
-                label: year.to_string(),
+                label: if year == 0 {
+                    "Earlier / Undated".to_owned()
+                } else {
+                    year.to_string()
+                },
                 default_expanded: year_expanded,
                 unread_chats: year_unread,
                 months,
@@ -1174,35 +1903,81 @@ fn group_chats_by_day(
     chats: &[ChatRecord],
     now: chrono::DateTime<Utc>,
 ) -> Vec<UnifiedDayGroup> {
-    let today = now.date_naive();
+    let today = now.with_timezone(&Local).date_naive();
     let recent_cutoff = today - Duration::days(7);
-    let mut by_day: BTreeMap<chrono::NaiveDate, Vec<ChatRecord>> = BTreeMap::new();
+    let mut by_day: BTreeMap<Option<chrono::NaiveDate>, Vec<ChatRecord>> = BTreeMap::new();
     for chat in chats {
-        let dt = chat.last_message_at.unwrap_or(now);
-        by_day.entry(dt.date_naive()).or_default().push(chat.clone());
+        let day = chat
+            .last_message_at
+            .map(|dt| dt.with_timezone(&Local).date_naive());
+        by_day.entry(day).or_default().push(chat.clone());
     }
     by_day
         .into_iter()
         .rev()
-        .map(|(date, mut items)| {
+        .map(|(date_opt, mut items)| {
             items.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
             let unread_chats = items.iter().filter(|c| c.unread).count() as u32;
-            let label = if date == today {
-                format!("Today · {}", date.format("%b %-d"))
-            } else if date == today - Duration::days(1) {
-                format!("Yesterday · {}", date.format("%b %-d"))
-            } else {
-                date.format("%a, %b %-d").to_string()
-            };
-            UnifiedDayGroup {
-                key: format!("day-{}", date.format("%Y-%m-%d")),
-                label,
-                default_expanded: date >= recent_cutoff,
-                unread_chats,
-                chats: items,
+            match date_opt {
+                Some(date) => {
+                    let label = if date == today {
+                        format!("Today · {}", date.format("%b %-d"))
+                    } else if date == today - Duration::days(1) {
+                        format!("Yesterday · {}", date.format("%b %-d"))
+                    } else {
+                        date.format("%a, %b %-d").to_string()
+                    };
+                    UnifiedDayGroup {
+                        key: format!("day-{}", date.format("%Y-%m-%d")),
+                        label,
+                        default_expanded: date >= recent_cutoff,
+                        unread_chats,
+                        chats: items,
+                    }
+                }
+                None => UnifiedDayGroup {
+                    key: "day-undated".to_owned(),
+                    label: "No date yet".to_owned(),
+                    default_expanded: false,
+                    unread_chats,
+                    chats: items,
+                },
             }
         })
         .collect()
+}
+
+fn fold_children_button(
+    id: String,
+    keys: Vec<String>,
+    any_expanded: bool,
+    sidebar: &Entity<SidebarView>,
+) -> Stateful<Div> {
+    let btn_sidebar = sidebar.clone();
+    let target_expanded = !any_expanded;
+    let symbol = if any_expanded { "−" } else { "+" };
+    div()
+        .id(SharedString::from(id))
+        .w(px(20.))
+        .h(px(20.))
+        .mr(px(10.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text_muted())
+        .hover(|el| el.bg(theme::popup_hover()).text_color(theme::text()))
+        .child(symbol)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            btn_sidebar.update(cx, |this, cx| {
+                this.set_date_group_overrides(&keys, target_expanded, cx);
+            });
+        })
 }
 
 fn empty_hint(text: &'static str) -> AnyElement {
