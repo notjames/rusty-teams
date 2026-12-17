@@ -203,12 +203,20 @@ impl SidebarView {
                                     .get(&year.key)
                                     .copied()
                                     .unwrap_or(year.default_expanded);
-                            list = list.child(self.date_group_header(
+                            let year_chat_ids: Vec<String> = year
+                                .months
+                                .iter()
+                                .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
+                                .collect();
+                            list = list.child(self.unified_date_group_header(
                                 year.key.clone(),
                                 year.label,
                                 year_expanded,
                                 year.unread_chats,
                                 false,
+                                year_chat_ids,
+                                true,
+                                &sidebar_entity,
                                 cx,
                             ));
                             if !year_expanded {
@@ -221,12 +229,17 @@ impl SidebarView {
                                         .get(&month.key)
                                         .copied()
                                         .unwrap_or(month.default_expanded);
-                                list = list.child(self.date_group_header(
+                                let month_chat_ids: Vec<String> =
+                                    month.chats.iter().map(|c| c.id.clone()).collect();
+                                list = list.child(self.unified_date_group_header(
                                     month.key.clone(),
                                     month.label.to_owned(),
                                     month_expanded,
                                     month.unread_chats,
                                     true,
+                                    month_chat_ids,
+                                    true,
+                                    &sidebar_entity,
                                     cx,
                                 ));
                                 if !month_expanded {
@@ -362,12 +375,20 @@ impl SidebarView {
                             .get(&year_key)
                             .copied()
                             .unwrap_or(year.default_expanded);
-                    section = section.child(self.date_group_header(
+                    let year_chat_ids: Vec<String> = year
+                        .months
+                        .iter()
+                        .flat_map(|m| m.chats.iter().map(|c| c.id.clone()))
+                        .collect();
+                    section = section.child(self.unified_date_group_header(
                         year_key,
                         year.label,
                         year_expanded,
                         year.unread_chats,
                         false,
+                        year_chat_ids,
+                        false,
+                        sidebar_entity,
                         cx,
                     ));
                     if !year_expanded {
@@ -381,12 +402,17 @@ impl SidebarView {
                                 .get(&month_key)
                                 .copied()
                                 .unwrap_or(month.default_expanded);
-                        section = section.child(self.date_group_header(
+                        let month_chat_ids: Vec<String> =
+                            month.chats.iter().map(|c| c.id.clone()).collect();
+                        section = section.child(self.unified_date_group_header(
                             month_key,
                             month.label.to_owned(),
                             month_expanded,
                             month.unread_chats,
                             true,
+                            month_chat_ids,
+                            false,
+                            sidebar_entity,
                             cx,
                         ));
                         if !month_expanded {
@@ -408,6 +434,50 @@ impl SidebarView {
             }
         }
         section.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unified_date_group_header(
+        &self,
+        key: String,
+        label: String,
+        expanded: bool,
+        unread_chats: u32,
+        indented: bool,
+        chat_ids: Vec<String>,
+        archive_action: bool,
+        sidebar: &Entity<Self>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = chat_ids.len();
+        let menu_label = if archive_action {
+            format!("Archive all in {label} ({count})")
+        } else {
+            format!("Unarchive all in {label} ({count})")
+        };
+        let glyph = if archive_action {
+            IconName::Check
+        } else {
+            IconName::Eye
+        };
+        let sidebar = sidebar.clone();
+        div()
+            .w_full()
+            .child(self.date_group_header(key, label, expanded, unread_chats, indented, cx))
+            .context_menu(move |popup, _, _| {
+                let sidebar = sidebar.clone();
+                let chat_ids = chat_ids.clone();
+                popup.item(
+                    PopupMenuItem::new(menu_label.clone())
+                        .icon(menu_icon(glyph))
+                        .on_click(move |_, _, cx| {
+                            sidebar.update(cx, |this, cx| {
+                                this.set_done_chats(&chat_ids, archive_action, cx);
+                            });
+                        }),
+                )
+            })
+            .into_any_element()
     }
 
     fn unified_section_header(

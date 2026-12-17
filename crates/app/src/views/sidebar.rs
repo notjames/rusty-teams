@@ -1526,6 +1526,23 @@ impl SidebarView {
         cx.notify();
     }
 
+    pub(super) fn set_done_chats(
+        &mut self,
+        chat_ids: &[String],
+        archived: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for chat_id in chat_ids {
+            if archived {
+                self.done_chats.insert(chat_id.clone());
+            } else {
+                self.done_chats.remove(chat_id);
+            }
+        }
+        save_done_chats(&self.state.read(cx).store, &self.done_chats);
+        cx.notify();
+    }
+
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
         let proposal_agents = crate::agent_api::pending_agents(cx);
         let (sections, section_menus, menu, local_previews) = {
