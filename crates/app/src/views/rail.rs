@@ -61,17 +61,12 @@ fn rail_items(
         },
         RailItem {
             tab: SidebarTab::Chats,
-            label: tr("rail.chat"),
-            shortcut_label: "Show Chats",
+            label: "Inbox".to_owned(),
+            shortcut_label: "Show Inbox",
             icon: IconName::MessageSquare,
-            badge: count_badge_for(unread_chats),
-        },
-        RailItem {
-            tab: SidebarTab::Channels,
-            label: tr("rail.teams"),
-            shortcut_label: "Show Channels",
-            icon: IconName::Users,
-            badge: if channel_dot {
+            badge: if unread_chats > 0 {
+                count_badge_for(unread_chats)
+            } else if channel_dot {
                 RailBadge::Dot
             } else {
                 RailBadge::None

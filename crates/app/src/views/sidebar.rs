@@ -52,6 +52,7 @@ use gpui_kit::component::input::InputState;
 
 pub(crate) mod channel_filter_bar;
 pub(crate) mod chat_filter_bar;
+mod unified;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
@@ -398,6 +399,7 @@ pub struct SidebarView {
     channels_scroll: ScrollHandle,
     chat_filter: ChatFilter,
     done_chats: HashSet<String>,
+    collapsed_unified: HashSet<&'static str>,
     unread_first: bool,
     sort_favorites_by_recent: bool,
     date_group_window: DateGroupWindow,
@@ -546,6 +548,7 @@ impl SidebarView {
             channels_scroll: ScrollHandle::new(),
             chat_filter,
             done_chats,
+            collapsed_unified: HashSet::from(["meetings"]),
             unread_first,
             sort_favorites_by_recent,
             date_group_window,
@@ -2899,8 +2902,7 @@ impl Render for SidebarView {
         let window_height = f32::from(window.viewport_size().height);
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),
-            SidebarTab::Chats => self.chats_body(window_height, cx),
-            SidebarTab::Channels => self.channels_body(window_height, cx),
+            SidebarTab::Chats | SidebarTab::Channels => self.unified_body(cx),
             SidebarTab::Agents => match &self.agents_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div().into_any_element(),
@@ -2908,27 +2910,15 @@ impl Render for SidebarView {
             SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
         };
         let header = match self.tab {
-            SidebarTab::Chats => Some(
+            SidebarTab::Chats | SidebarTab::Channels => Some(
                 v_flex()
                     .flex_none()
                     .child(
-                        page_header(&self.tab.title())
-                            .child(self.chat_list_menu_button(cx))
+                        page_header("Inbox")
                             .child(self.filter_toggle_button(cx))
                             .child(self.new_chat_button(cx)),
                     )
                     .child(self.filter_bar(cx)),
-            ),
-            SidebarTab::Channels => Some(
-                v_flex()
-                    .flex_none()
-                    .child(
-                        page_header(&self.tab.title())
-                            .child(self.channel_list_menu_button(cx))
-                            .child(self.channel_filter_button(cx))
-                            .child(self.new_channel_items_button(cx)),
-                    )
-                    .child(self.channel_filter_bar(cx)),
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
