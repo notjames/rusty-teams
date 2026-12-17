@@ -39,13 +39,6 @@ impl SidebarView {
     }
 
     pub(super) fn unified_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.read(cx);
-        let selected = state
-            .selection
-            .clone()
-            .filter(|_| !state.new_chat && state.quick_view.is_none());
-        let menu_context = MenuContext::new(&self.state, cx);
-
         let show_done = self.chat_filter.has(ChatFilterPill::Done);
         let only_unread = self.chat_filter.has(ChatFilterPill::Unread);
         let only_direct = self.chat_filter.has(ChatFilterPill::Direct);
@@ -54,77 +47,85 @@ impl SidebarView {
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
 
-        // Collect visible channels (flat Slack-style list).
-        let pinned_set: HashSet<&str> = state
-            .directory
-            .pinned_channels
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let mut channels: Vec<UnifiedChannel> = Vec::new();
-        if !show_done && !only_direct && !only_groups && !only_meetings {
-            for entry in &state.sidebar.teams {
-                collect_team_channels(entry, &pinned_set, query, only_unread, &mut channels);
-            }
-            channels.sort_by(|a, b| {
-                b.pinned
-                    .cmp(&a.pinned)
-                    .then_with(|| b.unread.cmp(&a.unread))
-                    .then_with(|| {
-                        a.channel
-                            .name
-                            .to_lowercase()
-                            .cmp(&b.channel.name.to_lowercase())
-                    })
-            });
-        }
+        let (selected, menu_context, channels, dms, meetings, done_list) = {
+            let state = self.state.read(cx);
+            let selected = state
+                .selection
+                .clone()
+                .filter(|_| !state.new_chat && state.quick_view.is_none());
+            let menu_context = MenuContext::new(&self.state, cx);
 
-        // Split chats into DMs/Groups vs Meetings vs Done.
-        let mut dms: Vec<ChatRecord> = Vec::new();
-        let mut meetings: Vec<ChatRecord> = Vec::new();
-        let mut done_list: Vec<ChatRecord> = Vec::new();
-
-        for chat in &state.sidebar.chats {
-            let title = chat_title(chat);
-            if searching && !name_matches(query, &title) {
-                continue;
+            let pinned_set: HashSet<&str> = state
+                .directory
+                .pinned_channels
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let mut channels: Vec<UnifiedChannel> = Vec::new();
+            if !show_done && !only_direct && !only_groups && !only_meetings {
+                for entry in &state.sidebar.teams {
+                    collect_team_channels(entry, &pinned_set, query, only_unread, &mut channels);
+                }
+                channels.sort_by(|a, b| {
+                    b.pinned
+                        .cmp(&a.pinned)
+                        .then_with(|| b.unread.cmp(&a.unread))
+                        .then_with(|| {
+                            a.channel
+                                .name
+                                .to_lowercase()
+                                .cmp(&b.channel.name.to_lowercase())
+                        })
+                });
             }
-            let is_done = self.done_chats.contains(&chat.id);
-            if show_done {
+
+            let mut dms: Vec<ChatRecord> = Vec::new();
+            let mut meetings: Vec<ChatRecord> = Vec::new();
+            let mut done_list: Vec<ChatRecord> = Vec::new();
+
+            for chat in &state.sidebar.chats {
+                let title = chat_title(chat);
+                if searching && !name_matches(query, &title) {
+                    continue;
+                }
+                let is_done = self.done_chats.contains(&chat.id);
+                if show_done {
+                    if is_done {
+                        done_list.push(chat.clone());
+                    }
+                    continue;
+                }
                 if is_done {
-                    done_list.push(chat.clone());
+                    continue;
                 }
-                continue;
-            }
-            if is_done {
-                continue;
-            }
-            if only_unread && !chat.unread {
-                continue;
-            }
-            let is_meeting = chat.kind.eq_ignore_ascii_case("meeting");
-            if is_meeting {
-                if !only_direct && !only_groups {
-                    meetings.push(chat.clone());
+                if only_unread && !chat.unread {
+                    continue;
                 }
-                continue;
+                let is_meeting = chat.kind.eq_ignore_ascii_case("meeting");
+                if is_meeting {
+                    if !only_direct && !only_groups {
+                        meetings.push(chat.clone());
+                    }
+                    continue;
+                }
+                if only_meetings {
+                    continue;
+                }
+                let direct = is_one_on_one(chat);
+                if only_direct && !direct {
+                    continue;
+                }
+                if only_groups && direct {
+                    continue;
+                }
+                dms.push(chat.clone());
             }
-            if only_meetings {
-                continue;
-            }
-            let direct = is_one_on_one(chat);
-            if only_direct && !direct {
-                continue;
-            }
-            if only_groups && direct {
-                continue;
-            }
-            dms.push(chat.clone());
-        }
 
-        dms.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
-        meetings.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
-        done_list.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
+            dms.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
+            meetings.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
+            done_list.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
+            (selected, menu_context, channels, dms, meetings, done_list)
+        };
 
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
@@ -144,7 +145,7 @@ impl SidebarView {
                         let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
                         list = list.child(self.unified_chat_row(
                             chat,
-                            &state.directory,
+                            &self.state.read(cx).directory,
                             &menu_context,
                             is_sel,
                             &sidebar_entity,
@@ -177,7 +178,7 @@ impl SidebarView {
                             let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
                             list = list.child(self.unified_chat_row(
                                 chat,
-                                &state.directory,
+                                &self.state.read(cx).directory,
                                 &menu_context,
                                 is_sel,
                                 &sidebar_entity,
@@ -227,7 +228,7 @@ impl SidebarView {
                             let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
                             list = list.child(self.unified_chat_row(
                                 chat,
-                                &state.directory,
+                                &self.state.read(cx).directory,
                                 &menu_context,
                                 is_sel,
                                 &sidebar_entity,
@@ -257,7 +258,7 @@ impl SidebarView {
                             let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
                             list = list.child(self.unified_chat_row(
                                 chat,
-                                &state.directory,
+                                &self.state.read(cx).directory,
                                 &menu_context,
                                 is_sel,
                                 &sidebar_entity,
