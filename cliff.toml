@@ -6,7 +6,7 @@ body = """
 ### {{ group | striptags | trim }}
 {% for commit in commits | unique(attribute="message") | sort(attribute="scope") %}
 - {% if commit.scope %}**{{ commit.scope | replace(from="-", to=" ") | upper_first }}:** {% endif %}{{ commit.message | split(pat="\n") | first | trim | upper_first }}\
-{% if commit.remote.pr_number %} ([#{{ commit.remote.pr_number }}](https://github.com/danieldaeschle/rusty-teams/pull/{{ commit.remote.pr_number }}){% if commit.remote.username and commit.remote.username != "danieldaeschle" %} by @{{ commit.remote.username }}{% endif %}){% endif %}
+{% if commit.remote.pr_number %} ([#{{ commit.remote.pr_number }}](https://github.com/notjames/rusty-teams-nj/pull/{{ commit.remote.pr_number }}){% if commit.remote.username and commit.remote.username != "notjames" %} by @{{ commit.remote.username }}{% endif %}){% endif %}
 {%- endfor %}
 {% endfor %}
 """
@@ -43,5 +43,5 @@ commit_parsers = [
 ]
 
 [remote.github]
-owner = "danieldaeschle"
-repo = "rusty-teams"
+owner = "notjames"
+repo = "rusty-teams-nj"
