@@ -393,6 +393,7 @@ impl BrowserHost {
     async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
         let mut tracker = HideAfterLogin::default();
         let mut shown_host = None;
+        let mut last_poll_diag: Option<String> = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if browser.is_busy() {
@@ -401,17 +402,29 @@ impl BrowserHost {
             }
             if !browser.is_visible_managed() {
                 tracker.reset();
+                last_poll_diag = None;
                 self.publish_sign_in_host(&mut shown_host, None);
                 self.set_guest_sign_in_tenant(None);
                 self.set_guest_sign_in_since(None);
                 continue;
             }
-            let status = browser.status().await.ok();
-            if let Some(status) = status.as_ref() {
+            let status_res = browser.status().await;
+            let status = match &status_res {
+                Ok(status) => Some(status),
+                Err(error) => {
+                    let diag = format!("browser_sign_in_poll: status_err={error}");
+                    if last_poll_diag.as_deref() != Some(&diag) {
+                        app_base::diagnostics::record(&diag);
+                        last_poll_diag = Some(diag);
+                    }
+                    None
+                }
+            };
+            if let Some(status) = status {
                 self.publish_sign_in_host(&mut shown_host, status.sign_in_host.clone());
             }
             let guest = self.guest_sign_in_tenant();
-            let teams_loaded = status.as_ref().is_some_and(|status| {
+            let teams_loaded = status.is_some_and(|status| {
                 status.running
                     && status.mode == browser::Mode::Visible
                     && status.login_state == browser::LoginState::NotRequired
@@ -427,10 +440,42 @@ impl BrowserHost {
             } else {
                 teams_loaded && browser.teams_sign_in_ready().await
             };
+            if let Some(status) = status {
+                let tabs_summary = status
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        format!(
+                            "{:?}:{}(login={},parked={},web={})",
+                            t.app,
+                            t.host.as_deref().unwrap_or("-"),
+                            t.login,
+                            t.parked,
+                            t.web
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let diag = format!(
+                    "browser_sign_in_poll: running={} mode={:?} login_state={:?} guest={} teams_loaded={} session_ready={} stable={} tabs=[{}]",
+                    status.running,
+                    status.mode,
+                    status.login_state,
+                    guest.is_some(),
+                    teams_loaded,
+                    session_ready,
+                    tracker.stable,
+                    tabs_summary,
+                );
+                if last_poll_diag.as_deref() != Some(&diag) {
+                    app_base::diagnostics::record(&diag);
+                    last_poll_diag = Some(diag);
+                }
+            }
             if sign_in_window_step(
                 &mut tracker,
                 &self.0.typed_email,
-                status.as_ref(),
+                status,
                 session_ready,
             ) {
                 if guest.is_some()
