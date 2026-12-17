@@ -76,15 +76,12 @@ impl SidebarView {
                     continue;
                 }
                 team_channels.sort_by(|a, b| {
-                    b.pinned
-                        .cmp(&a.pinned)
-                        .then_with(|| b.unread.cmp(&a.unread))
-                        .then_with(|| {
-                            a.channel
-                                .name
-                                .to_lowercase()
-                                .cmp(&b.channel.name.to_lowercase())
-                        })
+                    b.pinned.cmp(&a.pinned).then_with(|| {
+                        a.channel
+                            .name
+                            .to_lowercase()
+                            .cmp(&b.channel.name.to_lowercase())
+                    })
                 });
                 let unread = team_channels.iter().any(|c| c.unread);
                 teams.push(UnifiedTeam {
@@ -94,11 +91,7 @@ impl SidebarView {
                     channels: team_channels,
                 });
             }
-            teams.sort_by(|a, b| {
-                b.unread
-                    .cmp(&a.unread)
-                    .then_with(|| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()))
-            });
+            teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
 
             let mut dms: Vec<ChatRecord> = Vec::new();
             let mut meetings: Vec<ChatRecord> = Vec::new();
@@ -154,7 +147,8 @@ impl SidebarView {
                 });
             };
             sort_chats(&mut dms);
-            sort_chats(&mut meetings);
+            // Meetings are always sorted strictly by timestamp (newest first).
+            meetings.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
             sort_chats(&mut done_list);
             (selected, menu_context, teams, dms, meetings, done_list)
         };
@@ -373,16 +367,46 @@ impl SidebarView {
                                 if !month_expanded {
                                     continue;
                                 }
-                                for chat in &month.chats {
-                                    let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
-                                    list = list.child(self.unified_chat_row(
-                                        chat,
-                                        &self.state.read(cx).directory,
-                                        &menu_context,
-                                        is_sel,
-                                        &sidebar_entity,
-                                        "mtg",
+                                for day in group_chats_by_day(&month.chats, now) {
+                                    let day_key = format!("mtg-{}", day.key);
+                                    let day_expanded = force_expand
+                                        || self
+                                            .date_group_overrides
+                                            .get(&day_key)
+                                            .copied()
+                                            .unwrap_or(day.default_expanded);
+                                    let day_chat_ids: Vec<String> =
+                                        day.chats.iter().map(|c| c.id.clone()).collect();
+                                    list = list.child(div().pl(px(10.)).child(
+                                        self.unified_date_group_header(
+                                            day_key,
+                                            day.label,
+                                            day_expanded,
+                                            day.unread_chats,
+                                            true,
+                                            day_chat_ids,
+                                            true,
+                                            &sidebar_entity,
+                                            cx,
+                                        ),
                                     ));
+                                    if !day_expanded {
+                                        continue;
+                                    }
+                                    for chat in &day.chats {
+                                        let is_sel =
+                                            selected == Some(Selection::Chat(chat.id.clone()));
+                                        list = list.child(div().pl(px(10.)).child(
+                                            self.unified_chat_row(
+                                                chat,
+                                                &self.state.read(cx).directory,
+                                                &menu_context,
+                                                is_sel,
+                                                &sidebar_entity,
+                                                "mtg",
+                                            ),
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -1063,6 +1087,49 @@ fn group_chats_by_year_month(
                 default_expanded: year_expanded,
                 unread_chats: year_unread,
                 months,
+            }
+        })
+        .collect()
+}
+
+struct UnifiedDayGroup {
+    key: String,
+    label: String,
+    default_expanded: bool,
+    unread_chats: u32,
+    chats: Vec<ChatRecord>,
+}
+
+fn group_chats_by_day(
+    chats: &[ChatRecord],
+    now: chrono::DateTime<Utc>,
+) -> Vec<UnifiedDayGroup> {
+    let today = now.date_naive();
+    let recent_cutoff = today - Duration::days(7);
+    let mut by_day: BTreeMap<chrono::NaiveDate, Vec<ChatRecord>> = BTreeMap::new();
+    for chat in chats {
+        let dt = chat.last_message_at.unwrap_or(now);
+        by_day.entry(dt.date_naive()).or_default().push(chat.clone());
+    }
+    by_day
+        .into_iter()
+        .rev()
+        .map(|(date, mut items)| {
+            items.sort_by(|a, b| b.last_message_at.cmp(&a.last_message_at));
+            let unread_chats = items.iter().filter(|c| c.unread).count() as u32;
+            let label = if date == today {
+                format!("Today · {}", date.format("%b %-d"))
+            } else if date == today - Duration::days(1) {
+                format!("Yesterday · {}", date.format("%b %-d"))
+            } else {
+                date.format("%a, %b %-d").to_string()
+            };
+            UnifiedDayGroup {
+                key: format!("day-{}", date.format("%Y-%m-%d")),
+                label,
+                default_expanded: date >= recent_cutoff,
+                unread_chats,
+                chats: items,
             }
         })
         .collect()
