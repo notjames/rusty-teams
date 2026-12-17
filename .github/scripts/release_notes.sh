@@ -29,5 +29,6 @@ else
 fi
 
 if [[ -n "$previous" ]]; then
-  printf '\n**Full changelog**: https://github.com/danieldaeschle/rusty-teams/compare/%s...%s\n' "$previous" "$tag"
+  repo="${GITHUB_REPOSITORY:-notjames/rusty-teams-nj}"
+  printf '\n**Full changelog**: https://github.com/%s/compare/%s...%s\n' "$repo" "$previous" "$tag"
 fi
