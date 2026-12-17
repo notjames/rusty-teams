@@ -45,7 +45,7 @@ impl Error {
     }
 }
 
-pub fn is_refusal(reason: &str) -> bool {
+pub(crate) fn is_refusal(reason: &str) -> bool {
     reason.contains("invalid_grant") || reason.contains("interaction_required")
 }
 
