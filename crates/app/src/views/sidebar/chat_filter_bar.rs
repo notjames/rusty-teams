@@ -276,8 +276,12 @@ impl SidebarView {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
             .when(!selected && disabled, |chip| {
-                chip.bg(theme::surface_raised())
+                chip.opacity(0.35)
+                    .border_1()
+                    .border_color(theme::border())
                     .text_color(theme::text_faint())
+                    .line_through()
+                    .cursor_not_allowed()
             })
             .when(!selected && !disabled, |chip| {
                 chip.bg(theme::surface_raised())

@@ -87,16 +87,19 @@ impl ChatFilterPill {
         )
     }
 
-    fn excludes(self) -> Option<ChatFilterPill> {
+    fn excludes(self) -> &'static [ChatFilterPill] {
         match self {
-            ChatFilterPill::Mentions => Some(ChatFilterPill::Muted),
-            ChatFilterPill::Muted => Some(ChatFilterPill::Mentions),
-            ChatFilterPill::Chats => Some(ChatFilterPill::Meetings),
-            ChatFilterPill::Meetings => Some(ChatFilterPill::Chats),
-            ChatFilterPill::Unread
-            | ChatFilterPill::Direct
-            | ChatFilterPill::Groups
-            | ChatFilterPill::Done => None,
+            ChatFilterPill::Mentions => &[ChatFilterPill::Muted],
+            ChatFilterPill::Muted => &[ChatFilterPill::Mentions],
+            ChatFilterPill::Chats | ChatFilterPill::Direct | ChatFilterPill::Groups => {
+                &[ChatFilterPill::Meetings]
+            }
+            ChatFilterPill::Meetings => &[
+                ChatFilterPill::Chats,
+                ChatFilterPill::Direct,
+                ChatFilterPill::Groups,
+            ],
+            ChatFilterPill::Unread | ChatFilterPill::Done => &[],
         }
     }
 
@@ -135,7 +138,7 @@ impl ChatFilter {
             && self
                 .pills
                 .iter()
-                .any(|active| active.excludes() == Some(pill))
+                .any(|active| active.excludes().contains(&pill))
     }
 
     pub fn toggle(&mut self, pill: ChatFilterPill) -> bool {
