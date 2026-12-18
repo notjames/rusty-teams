@@ -610,8 +610,8 @@ impl SidebarView {
         let section_order = self.unified_section_order.clone();
         let mut rendered_any = false;
 
-        for section in section_order {
-            match section {
+        for section in &section_order {
+            match *section {
                 InboxSection::Recent => {
                     if !recent_settings.enabled {
                         continue;
@@ -641,30 +641,104 @@ impl SidebarView {
                         if recent_items.is_empty() {
                             list = list.child(empty_hint("No recent conversations"));
                         } else {
-                            for item in &recent_items {
-                                match &item.entry {
-                                    RecentEntry::Chat(chat) => {
-                                        let is_sel =
-                                            selected == Some(Selection::Chat(chat.id.clone()));
-                                        list = list.child(self.unified_chat_row(
-                                            chat,
-                                            &self.state.read(cx).directory,
-                                            &menu_context,
-                                            is_sel,
-                                            &sidebar_entity,
-                                            "recent",
-                                        ));
+                            let mut recent_groups: Vec<(&'static str, Vec<&RecentItem>)> = Vec::new();
+                            for sub_section in &section_order {
+                                match *sub_section {
+                                    InboxSection::Recent => {}
+                                    InboxSection::TeamsChannels => {
+                                        let items: Vec<&RecentItem> = recent_items
+                                            .iter()
+                                            .filter(|item| {
+                                                matches!(item.entry, RecentEntry::Channel { .. })
+                                            })
+                                            .collect();
+                                        if !items.is_empty() {
+                                            recent_groups.push(("Channels", items));
+                                        }
                                     }
-                                    RecentEntry::Channel { team_name, channel } => {
-                                        let is_sel = selected
-                                            == Some(Selection::Channel(channel.channel.id.clone()));
-                                        list = list.child(self.unified_channel_row(
-                                            channel,
-                                            is_sel,
-                                            &sidebar_entity,
-                                            "recent",
-                                            Some(team_name.as_str()),
-                                        ));
+                                    InboxSection::DirectMessages => {
+                                        let dm_items: Vec<&RecentItem> = recent_items
+                                            .iter()
+                                            .filter(|item| match &item.entry {
+                                                RecentEntry::Chat(chat) => {
+                                                    !chat.kind.eq_ignore_ascii_case("meeting")
+                                                        && is_one_on_one(chat)
+                                                }
+                                                RecentEntry::Channel { .. } => false,
+                                            })
+                                            .collect();
+                                        if !dm_items.is_empty() {
+                                            recent_groups.push(("Direct Messages", dm_items));
+                                        }
+                                        let group_items: Vec<&RecentItem> = recent_items
+                                            .iter()
+                                            .filter(|item| match &item.entry {
+                                                RecentEntry::Chat(chat) => {
+                                                    !chat.kind.eq_ignore_ascii_case("meeting")
+                                                        && !is_one_on_one(chat)
+                                                }
+                                                RecentEntry::Channel { .. } => false,
+                                            })
+                                            .collect();
+                                        if !group_items.is_empty() {
+                                            recent_groups.push(("Group Messages", group_items));
+                                        }
+                                    }
+                                    InboxSection::Meetings => {
+                                        let meeting_items: Vec<&RecentItem> = recent_items
+                                            .iter()
+                                            .filter(|item| match &item.entry {
+                                                RecentEntry::Chat(chat) => {
+                                                    chat.kind.eq_ignore_ascii_case("meeting")
+                                                }
+                                                RecentEntry::Channel { .. } => false,
+                                            })
+                                            .collect();
+                                        if !meeting_items.is_empty() {
+                                            recent_groups.push(("Meetings", meeting_items));
+                                        }
+                                    }
+                                }
+                            }
+                            for (group_label, items) in recent_groups {
+                                list = list.child(
+                                    div()
+                                        .flex_none()
+                                        .px(px(16.))
+                                        .pt(px(6.))
+                                        .pb(px(2.))
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme::text_muted())
+                                        .child(group_label),
+                                );
+                                for item in items {
+                                    match &item.entry {
+                                        RecentEntry::Chat(chat) => {
+                                            let is_sel = selected
+                                                == Some(Selection::Chat(chat.id.clone()));
+                                            list = list.child(self.unified_chat_row(
+                                                chat,
+                                                &self.state.read(cx).directory,
+                                                &menu_context,
+                                                is_sel,
+                                                &sidebar_entity,
+                                                "recent",
+                                            ));
+                                        }
+                                        RecentEntry::Channel { team_name, channel } => {
+                                            let is_sel = selected
+                                                == Some(Selection::Channel(
+                                                    channel.channel.id.clone(),
+                                                ));
+                                            list = list.child(self.unified_channel_row(
+                                                channel,
+                                                is_sel,
+                                                &sidebar_entity,
+                                                "recent",
+                                                Some(team_name.as_str()),
+                                            ));
+                                        }
                                     }
                                 }
                             }
