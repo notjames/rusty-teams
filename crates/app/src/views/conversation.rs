@@ -1988,8 +1988,7 @@ impl ConversationView {
             .h_full()
             .bg(theme::surface())
             .rounded(px(12.))
-            .border_1()
-            .border_color(theme::border())
+            .shadow(theme::toast_shadow())
             .overflow_hidden()
             .child(
                 h_flex()

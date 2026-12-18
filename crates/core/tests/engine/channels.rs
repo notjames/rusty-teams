@@ -62,10 +62,8 @@ async fn channel_threads_are_flattened_and_paged_by_cursor() {
     assert!(engine.load_older(CHANNEL).await.unwrap().is_empty());
     assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 6);
 
-    assert!(matches!(
-        engine.send_message(CHANNEL, "x", None).await,
-        Err(Error::Unsupported(_))
-    ));
+    let sent = engine.send_message(CHANNEL, "x", None).await.unwrap();
+    assert_eq!(sent.reply_to_id, None);
 }
 
 #[tokio::test]

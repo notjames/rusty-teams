@@ -16,8 +16,8 @@ const META_CHANNEL_LAYOUT: &str = "chat.channel_layout_v2";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelLayout {
-    Posts,
     #[default]
+    Posts,
     Threads,
 }
 
@@ -31,8 +31,8 @@ impl ChannelLayout {
 
     fn from_meta(value: Option<&str>) -> Self {
         match value {
-            Some("posts") => Self::Posts,
-            _ => Self::Threads,
+            Some("threads") => Self::Threads,
+            _ => Self::Posts,
         }
     }
 }

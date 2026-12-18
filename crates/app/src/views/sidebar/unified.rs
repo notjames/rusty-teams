@@ -12,12 +12,13 @@ use store::{ChannelNotifications, ChannelRecord, ChatRecord, SidebarTeam};
 use super::super::avatar::{spec_avatar, with_presence};
 use super::super::chat_menu::{ChatMenuTarget, MenuContext, chat_menu};
 use super::super::widgets::{icon, menu_icon};
-use super::{SidebarView, channel_menu};
+use super::{SIDEBAR_SCROLL_DIVIDER, SidebarView, channel_menu, chat_row_selector};
 use crate::app_state::{Selection, chat_title};
 use crate::chat_filter::{ChatFilterPill, name_matches};
 use crate::data::is_one_on_one;
 use crate::sidebar_model::{DateGroupWindow, avatar_for, channel_shown, channel_shows_unread};
 use crate::theme;
+use app_ui_kit::scroll_edge::with_top_edge;
 
 const COMPACT_ROW_HEIGHT: f32 = 28.;
 const SECTION_HEADER_HEIGHT: f32 = 26.;
@@ -234,6 +235,16 @@ impl SidebarView {
 
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
+        let nothing_matches = self.chat_filter.is_active()
+            && teams.is_empty()
+            && hidden_teams.is_empty()
+            && dms.is_empty()
+            && groups.is_empty()
+            && meetings.is_empty()
+            && done_list.is_empty();
+        if nothing_matches {
+            list = list.child(self.filter_empty_state(cx));
+        }
 
         let cobalt = rgb(0x2563eb);
         let rust = theme::accent_text();
@@ -440,9 +451,6 @@ impl SidebarView {
                 .child("Direct Messages"),
         );
         list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
-
-        // Select buttons for Direct Messages + breathing room below
-        list = list.child(div().pb(px(8.)).child(self.filter_pills_bar(cx)));
 
         if show_done {
             list = list.child(self.unified_archive_section(
@@ -1010,19 +1018,19 @@ impl SidebarView {
                                                 .justify_center()
                                                 .rounded_full()
                                                 .border_1()
+                                                .border_color(if checked {
+                                                    theme::accent()
+                                                } else {
+                                                    theme::text_muted()
+                                                })
                                                 .cursor_pointer()
                                                 .when(checked, |el| {
-                                                    el.border_color(theme::accent())
-                                                        .bg(theme::accent())
-                                                        .child(
-                                                            div()
-                                                                .size(px(6.))
-                                                                .rounded_full()
-                                                                .bg(theme::on_accent()),
-                                                        )
-                                                })
-                                                .when(!checked, |el| {
-                                                    el.border_color(theme::text_muted())
+                                                    el.bg(theme::accent()).child(
+                                                        div()
+                                                            .size(px(6.))
+                                                            .rounded_full()
+                                                            .bg(theme::on_accent()),
+                                                    )
                                                 })
                                                 .on_click(move |_, _, cx| {
                                                     cx.stop_propagation();
@@ -1108,15 +1116,15 @@ impl SidebarView {
             }
         }
 
-        div()
+        let scroll_area = div()
             .id("unified-sidebar-scroll")
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_y_scrollbar()
             .track_scroll(&self.chats_scroll)
-            .child(list)
-            .into_any_element()
+            .child(list);
+        with_top_edge(scroll_area, &self.chats_scroll, SIDEBAR_SCROLL_DIVIDER).into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1498,6 +1506,7 @@ impl SidebarView {
                 team.team_id
             )))
             .h(px(COMPACT_ROW_HEIGHT))
+            .flex_none()
             .mx(px(8.))
             .px(px(6.))
             .gap(px(6.))
@@ -1581,6 +1590,7 @@ impl SidebarView {
                 item.channel.id
             )))
             .h(px(COMPACT_ROW_HEIGHT))
+            .flex_none()
             .mx(px(8.))
             .pl(px(22.))
             .pr(px(8.))
@@ -1716,9 +1726,12 @@ impl SidebarView {
         let done_chat_id = chat.id.clone();
         let is_done = self.done_chats.contains(&done_chat_id);
 
+        let row_tag = chat_row_selector(&chat.id);
         h_flex()
             .id(SharedString::from(format!("unified-{scope}-chat-{}", chat.id)))
+            .debug_selector(move || row_tag.clone().into())
             .h(px(COMPACT_ROW_HEIGHT))
+            .flex_none()
             .mx(px(8.))
             .px(px(8.))
             .gap(px(8.))

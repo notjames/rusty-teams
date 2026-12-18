@@ -2993,7 +2993,7 @@ impl Render for SidebarView {
                             .child(self.filter_toggle_button(cx))
                             .child(self.new_chat_button(cx)),
                     )
-                    .child(self.filter_input_bar(cx)),
+                    .child(self.filter_bar(cx)),
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,
