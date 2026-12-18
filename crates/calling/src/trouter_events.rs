@@ -528,6 +528,14 @@ impl CallbackLinks {
         &self.call_id
     }
 
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub fn with_base(&self, surl: &str) -> Self {
+        Self::new(surl, &self.call_id)
+    }
+
     pub fn link(&self, scope: &str, event: &str) -> String {
         let tag = &uuid::Uuid::new_v4().simple().to_string()[..8];
         format!(
@@ -699,6 +707,17 @@ mod tests {
             "https://pub-ent-euwe-02-f.trouter.teams.microsoft.com:3443/v4/f/abc/callAgent/call-1/"
         ));
         assert!(link.ends_with("/call/acceptance/"));
+        let rebound = links.with_base(
+            "https://pub-ent-euwe-02-f.trouter.teams.microsoft.com:3443/v4/f/xyz",
+        );
+        assert_eq!(rebound.call_id(), "call-1");
+        assert_eq!(
+            rebound.base(),
+            "https://pub-ent-euwe-02-f.trouter.teams.microsoft.com:3443/v4/f/xyz/"
+        );
+        assert!(rebound.conversation("rosterUpdate").starts_with(
+            "https://pub-ent-euwe-02-f.trouter.teams.microsoft.com:3443/v4/f/xyz/callAgent/call-1/"
+        ));
         let acknowledgement = acceptance_acknowledgement(&links);
         assert!(
             acknowledgement["callAcceptanceAcknowledgement"]["links"]["mediaRenegotiation"]

@@ -665,6 +665,29 @@ pub(super) async fn on_outgoing_timeout(
 }
 
 #[allow(unused_variables, unreachable_code, clippy::too_many_arguments)]
+pub(super) fn on_endpoint_changed(
+    s: &mut DriveState,
+    inner: &Inner,
+    timeline: &Timeline,
+    base: &str,
+) -> DriveStep {
+    if base.is_empty() || s.links.base() == base {
+        return DriveStep::Stay;
+    }
+    s.links = s.links.with_base(base);
+    inner.update_route(&s.links);
+    timeline.record("trouter endpoint changed", "refreshing notification links");
+    let remote = s.remote.clone();
+    let links = s.links.clone();
+    tokio::spawn(async move {
+        let _ = remote
+            .signaling
+            .keep_conversation_alive(&remote.conversation, &remote.participant, &links)
+            .await;
+    });
+    DriveStep::Stay
+}
+
 pub(super) async fn on_keep_alive(
     s: &mut DriveState,
     inner: &Inner,

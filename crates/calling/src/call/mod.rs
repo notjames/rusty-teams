@@ -564,6 +564,7 @@ async fn drive(
 ) -> Result<()> {
     let mut resolved = options.clone();
     let mut session = setup::prepare(inner, &mut resolved, timeline, plan, live, control).await?;
+    let mut endpoint_base = inner.subscribe_endpoint_base();
     let options = &resolved;
     loop {
         mic_start::settle_microphone(&mut session, options, live, control, state, timeline);
@@ -633,6 +634,7 @@ async fn drive(
             _ = sleep_until(keep_alive_at.unwrap_or_else(far_future)), if keep_alive_at.is_some() => {
                 DriveWake::KeepAlive
             }
+            Ok(()) = endpoint_base.changed() => DriveWake::EndpointChanged,
         };
         let step = match wake {
             DriveWake::Callback(callback) => {
@@ -872,6 +874,10 @@ async fn drive(
                 )
                 .await?
             }
+            DriveWake::EndpointChanged => {
+                let base = endpoint_base.borrow_and_update().clone();
+                media_ticks::on_endpoint_changed(&mut session, inner, timeline, &base)
+            }
         };
         match step {
             setup::DriveStep::Stop => break,
@@ -906,6 +912,7 @@ enum DriveWake {
     SamePeerGrace,
     OutgoingTimeout,
     KeepAlive,
+    EndpointChanged,
 }
 
 fn far_future() -> Instant {
