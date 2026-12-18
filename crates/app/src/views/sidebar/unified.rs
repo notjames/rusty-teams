@@ -420,12 +420,11 @@ impl SidebarView {
         let only_direct = self.chat_filter.has(ChatFilterPill::Direct);
         let only_groups = self.chat_filter.has(ChatFilterPill::Groups);
         let only_meetings = self.chat_filter.has(ChatFilterPill::Meetings);
-        let has_type_filter = only_channels || only_direct || only_groups || only_meetings;
-        let show_channels_section = !show_done && (!has_type_filter || only_channels);
-        let show_dms_bucket = !show_done && (!has_type_filter || only_direct);
-        let show_groups_bucket = !show_done && (!has_type_filter || only_groups);
+        let show_channels_section = !show_done && only_channels;
+        let show_dms_bucket = !show_done && only_direct;
+        let show_groups_bucket = !show_done && only_groups;
         let show_dm_section = show_done || show_dms_bucket || show_groups_bucket;
-        let show_meetings_section = !show_done && (!has_type_filter || only_meetings);
+        let show_meetings_section = !show_done && only_meetings;
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
         let any_unread_filter = only_unread;
@@ -588,7 +587,14 @@ impl SidebarView {
 
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
-        let nothing_matches = self.chat_filter.is_active()
+        let filter_non_default = searching
+            || only_unread
+            || show_done
+            || !only_channels
+            || !only_direct
+            || !only_groups
+            || !only_meetings;
+        let nothing_matches = filter_non_default
             && recent_items.is_empty()
             && teams.is_empty()
             && hidden_teams.is_empty()
@@ -1039,7 +1045,7 @@ impl SidebarView {
         }
                 }
                 InboxSection::Meetings => {
-                    if show_meetings_section && (!meetings.is_empty() || only_meetings) {
+                    if show_meetings_section {
                         list = list.child(self.inbox_section_heading(
                             InboxSection::Meetings,
                             !rendered_any,
