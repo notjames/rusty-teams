@@ -218,6 +218,7 @@ pub use stored::{
     can_delete, can_edit, card_texts, copy_text, edit_preserved, files, images,
     linked_message_spans, linked_message_spans_with, mentions, mentions_whole_chat, message_quote,
     message_spans, preview_language, quote_html, quotes, reaction_summaries, reactions,
+    set_quote_time_format,
     readable_text, translated_spans, user_mention_inputs,
 };
 pub use table::{Cell, PICKER_COLUMNS, PICKER_ROWS, TABLE_MARK, Table, TableEdit};
