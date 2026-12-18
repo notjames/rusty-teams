@@ -5,7 +5,7 @@ use teams_core::{ChatSection, ChatSettingChange};
 use super::account::{DENSITY, ENTER_KEY, Labeled, account_select, label_of};
 use super::rows::{Choice, caption, control_row, select, toggle_row};
 use crate::app_state::AppState;
-use crate::chat_settings_actions::{ChannelLayout, ChannelPostOrder};
+use crate::chat_settings_actions::{ChannelLayout, ChannelPostOrder, RECENT_MAX_DAYS};
 use crate::i18n::tr;
 use crate::theme;
 
@@ -28,8 +28,36 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
     let actions_on_right_click = state.actions_on_right_click;
     let channel_post_order = state.channel_post_order;
     let channel_layout = state.channel_layout;
+    let recent = state.recent_settings;
     let (section_app, markdown_app, receipts_app, actions_app) =
         (app.clone(), app.clone(), app.clone(), app.clone());
+    let (recent_toggle_app, recent_dm_app, recent_group_app, recent_mtg_app, recent_chan_app) = (
+        app.clone(),
+        app.clone(),
+        app.clone(),
+        app.clone(),
+        app.clone(),
+    );
+    let recent_day_choices: Vec<Choice> = (1..=RECENT_MAX_DAYS)
+        .map(|days| {
+            let app = app.clone();
+            let label = if days == 1 {
+                "1 day".to_owned()
+            } else {
+                format!("{days} days")
+            };
+            Choice::new(label, days == recent.days, move |cx| {
+                let mut next = recent;
+                next.days = days;
+                app.update(cx, |state, cx| state.set_recent_settings(next, cx))
+            })
+        })
+        .collect();
+    let recent_days_label = if recent.days == 1 {
+        "1 day".to_owned()
+    } else {
+        format!("{} days", recent.days)
+    };
     let channel_order_choices = CHANNEL_POST_ORDER
         .iter()
         .map(|option| {
@@ -79,6 +107,94 @@ pub fn render(app: &Entity<AppState>, cx: &App) -> Div {
                 .text_color(theme::text_muted())
                 .child("Date grouping (This month / Last 30 days), Unread first, and Favorites sorting are in the Chat pane's ... menu."),
         )
+        .child(
+            toggle_row(
+                "settings-recent-enabled",
+                "Show Recent section",
+                "Show pointers to recently active conversations at the top of the Inbox pane",
+                theme::text_muted(),
+                recent.enabled,
+            )
+            .on_click(move |_, _, cx| {
+                let mut next = recent;
+                next.enabled = !recent.enabled;
+                recent_toggle_app.update(cx, |state, cx| state.set_recent_settings(next, cx));
+            }),
+        )
+        .children(recent.enabled.then(|| {
+            v_flex()
+                .w_full()
+                .child(control_row(
+                    "Recent retention",
+                    "Keep conversation pointers in Recent for up to 7 days",
+                    select(
+                        "settings-recent-days",
+                        recent_days_label,
+                        false,
+                        recent_day_choices,
+                    ),
+                ))
+                .child(
+                    toggle_row(
+                        "settings-recent-dms",
+                        "Include direct messages in Recent",
+                        "Show recent 1:1 chats in the Recent section",
+                        theme::text_muted(),
+                        recent.include_dms,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let mut next = recent;
+                        next.include_dms = !recent.include_dms;
+                        recent_dm_app
+                            .update(cx, |state, cx| state.set_recent_settings(next, cx));
+                    }),
+                )
+                .child(
+                    toggle_row(
+                        "settings-recent-groups",
+                        "Include group chats in Recent",
+                        "Show recent group chats in the Recent section",
+                        theme::text_muted(),
+                        recent.include_groups,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let mut next = recent;
+                        next.include_groups = !recent.include_groups;
+                        recent_group_app
+                            .update(cx, |state, cx| state.set_recent_settings(next, cx));
+                    }),
+                )
+                .child(
+                    toggle_row(
+                        "settings-recent-meetings",
+                        "Include meeting chats in Recent",
+                        "Show recent meeting chats in the Recent section",
+                        theme::text_muted(),
+                        recent.include_meetings,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let mut next = recent;
+                        next.include_meetings = !recent.include_meetings;
+                        recent_mtg_app
+                            .update(cx, |state, cx| state.set_recent_settings(next, cx));
+                    }),
+                )
+                .child(
+                    toggle_row(
+                        "settings-recent-channels",
+                        "Include team channels in Recent",
+                        "Show recent team channels in the Recent section",
+                        theme::text_muted(),
+                        recent.include_channels,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let mut next = recent;
+                        next.include_channels = !recent.include_channels;
+                        recent_chan_app
+                            .update(cx, |state, cx| state.set_recent_settings(next, cx));
+                    }),
+                )
+        }))
         .child(caption(tr("settings.caption.chats")))
         .child(account_select(
             app,

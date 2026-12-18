@@ -50,6 +50,7 @@ impl SidebarView {
 
     pub fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_filter.clear();
+        self.chat_filter.pills = super::DEFAULT_SCOPE_PILLS.to_vec();
         super::save_chat_filter_pills(&self.state.read(cx).store, &self.chat_filter.pills);
         if let Some(input) = &self.filter_input {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -144,6 +145,27 @@ impl SidebarView {
         }
     }
 
+    pub(super) fn filter_input_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let input_row = self
+            .filter_input
+            .clone()
+            .map(|input| self.filter_input_row(&input, cx));
+        v_flex()
+            .flex_none()
+            .w_full()
+            .pb(px(6.))
+            .children(input_row)
+    }
+
+    pub(super) fn filter_pills_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .debug_selector(|| FILTER_TAG.into())
+            .flex_none()
+            .w_full()
+            .pb(px(8.))
+            .child(self.filter_pills(cx))
+    }
+
     pub(super) fn filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let input_row = self
             .filter_input
@@ -212,21 +234,33 @@ impl SidebarView {
     }
 
     fn filter_pills(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pills: Vec<AnyElement> = ChatFilterPill::PRIMARY
-            .into_iter()
-            .chain(
-                ChatFilterPill::OVERFLOW
-                    .into_iter()
-                    .filter(|pill| self.chat_filter.has(*pill)),
-            )
-            .map(|pill| self.filter_pill(pill, cx).into_any_element())
-            .collect();
-        h_flex()
+        let row1: Vec<AnyElement> = [
+            ChatFilterPill::Unread,
+            ChatFilterPill::Channels,
+            ChatFilterPill::Direct,
+        ]
+        .into_iter()
+        .map(|pill| self.filter_pill(pill, cx).into_any_element())
+        .collect();
+        let row2: Vec<AnyElement> = [
+            ChatFilterPill::Groups,
+            ChatFilterPill::Meetings,
+            ChatFilterPill::Done,
+        ]
+        .into_iter()
+        .chain(
+            ChatFilterPill::OVERFLOW
+                .into_iter()
+                .filter(|pill| self.chat_filter.has(*pill)),
+        )
+        .map(|pill| self.filter_pill(pill, cx).into_any_element())
+        .collect();
+        v_flex()
             .debug_selector(|| FILTER_PILLS_TAG.into())
             .px(px(SIDE_INSET))
-            .flex_wrap()
             .gap(px(6.))
-            .children(pills)
+            .child(h_flex().flex_wrap().gap(px(6.)).children(row1))
+            .child(h_flex().flex_wrap().gap(px(6.)).children(row2))
     }
 
     fn filter_pill(&self, pill: ChatFilterPill, cx: &mut Context<Self>) -> impl IntoElement {
@@ -247,8 +281,12 @@ impl SidebarView {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
             .when(!selected && disabled, |chip| {
-                chip.bg(theme::surface_raised())
+                chip.opacity(0.35)
+                    .border_1()
+                    .border_color(theme::border())
                     .text_color(theme::text_faint())
+                    .line_through()
+                    .cursor_not_allowed()
             })
             .when(!selected && !disabled, |chip| {
                 chip.bg(theme::surface_raised())

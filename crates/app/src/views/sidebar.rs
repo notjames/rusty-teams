@@ -52,10 +52,17 @@ use gpui_kit::component::input::InputState;
 
 pub(crate) mod channel_filter_bar;
 pub(crate) mod chat_filter_bar;
+mod unified;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
-const CHAT_FILTER_PILLS_META_KEY: &str = "sidebar_chat_filter_pills";
+const CHAT_FILTER_PILLS_META_KEY: &str = "sidebar_unified_filter_pills";
+pub(super) const DEFAULT_SCOPE_PILLS: [crate::chat_filter::ChatFilterPill; 4] = [
+    crate::chat_filter::ChatFilterPill::Channels,
+    crate::chat_filter::ChatFilterPill::Direct,
+    crate::chat_filter::ChatFilterPill::Groups,
+    crate::chat_filter::ChatFilterPill::Meetings,
+];
 const CHANNEL_UNREAD_META_KEY: &str = "sidebar_channel_filter_unread";
 const ROW_HEIGHT: f32 = 54.;
 const ROW_MORE_TOP: f32 = 6.;
@@ -397,6 +404,13 @@ pub struct SidebarView {
     section_ids: RefCell<Vec<String>>,
     channels_scroll: ScrollHandle,
     chat_filter: ChatFilter,
+    done_chats: HashSet<String>,
+    hidden_channels: HashSet<String>,
+    collapsed_unified: HashSet<&'static str>,
+    unified_section_order: Vec<unified::InboxSection>,
+    selecting_month: Option<String>,
+    selected_days: HashSet<String>,
+    long_press_task: Option<Task<()>>,
     unread_first: bool,
     sort_favorites_by_recent: bool,
     date_group_window: DateGroupWindow,
@@ -508,6 +522,8 @@ impl SidebarView {
         };
         let collapsed_teams = load_collapsed_teams(&state.read(cx).store);
         let chat_filter = load_chat_filter(&state.read(cx).store);
+        let done_chats = load_done_chats(&state.read(cx).store);
+        let hidden_channels = load_hidden_channels(&state.read(cx).store);
         let channel_filter = crate::channel_filter::ChannelFilter {
             unread_only: load_channel_unread_only(&state.read(cx).store),
             ..Default::default()
@@ -529,6 +545,7 @@ impl SidebarView {
                 load_date_group_window(store),
             )
         };
+        let unified_section_order = unified::load_section_order(&state.read(cx).store);
         SidebarView {
             state,
             tab,
@@ -543,6 +560,13 @@ impl SidebarView {
             section_ids: RefCell::new(Vec::new()),
             channels_scroll: ScrollHandle::new(),
             chat_filter,
+            done_chats,
+            hidden_channels,
+            collapsed_unified: HashSet::from(["meetings", "archive", "hidden-channels"]),
+            unified_section_order,
+            selecting_month: None,
+            selected_days: HashSet::new(),
+            long_press_task: None,
             unread_first,
             sort_favorites_by_recent,
             date_group_window,
@@ -905,8 +929,6 @@ impl SidebarView {
                                 });
                             }),
                     )
-                    .separator()
-                    .item(new_section_item(&state, read_only))
                 }
             })
     }
@@ -1273,6 +1295,7 @@ impl SidebarView {
         proposal_agent: Option<&'static str>,
         directory: &Directory,
         menu: &MenuContext,
+        sidebar: &Entity<Self>,
     ) -> AnyElement {
         let ring = if selected {
             theme::surface_raised()
@@ -1478,10 +1501,87 @@ impl SidebarView {
                 let selection = Selection::Chat(chat_id.clone());
                 state.update(cx, |state, cx| state.select(selection, cx));
             })
-            .context_menu(move |popup, window, cx| {
-                chat_menu(popup, window, cx, &menu_context, &target)
+            .context_menu({
+                let sidebar = sidebar.clone();
+                let done_chat_id = target.id.clone();
+                let is_done = self.done_chats.contains(&done_chat_id);
+                move |popup, window, cx| {
+                    let label = if is_done {
+                        "Unarchive (move to Inbox)"
+                    } else {
+                        "Archive (local)"
+                    };
+                    let glyph = if is_done {
+                        IconName::Eye
+                    } else {
+                        IconName::Check
+                    };
+                    let sidebar = sidebar.clone();
+                    let done_chat_id = done_chat_id.clone();
+                    chat_menu(popup, window, cx, &menu_context, &target)
+                        .separator()
+                        .item(
+                            PopupMenuItem::new(label)
+                                .icon(menu_icon(glyph))
+                                .on_click(move |_, _, cx| {
+                                    sidebar.update(cx, |this, cx| {
+                                        this.toggle_done_chat(&done_chat_id, cx);
+                                    });
+                                }),
+                        )
+                }
             })
             .into_any_element()
+    }
+
+    fn toggle_done_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if !self.done_chats.remove(chat_id) {
+            self.done_chats.insert(chat_id.to_owned());
+        }
+        save_done_chats(&self.state.read(cx).store, &self.done_chats);
+        cx.notify();
+    }
+
+    pub(super) fn set_done_chats(
+        &mut self,
+        chat_ids: &[String],
+        archived: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for chat_id in chat_ids {
+            if archived {
+                self.done_chats.insert(chat_id.clone());
+            } else {
+                self.done_chats.remove(chat_id);
+            }
+        }
+        save_done_chats(&self.state.read(cx).store, &self.done_chats);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_hidden_channel(&mut self, channel_id: &str, cx: &mut Context<Self>) {
+        if !self.hidden_channels.remove(channel_id) {
+            self.hidden_channels.insert(channel_id.to_owned());
+        }
+        save_hidden_channels(&self.state.read(cx).store, &self.hidden_channels);
+        cx.notify();
+    }
+
+    pub(super) fn set_hidden_channels(
+        &mut self,
+        channel_ids: &[String],
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for channel_id in channel_ids {
+            if hidden {
+                self.hidden_channels.insert(channel_id.clone());
+            } else {
+                self.hidden_channels.remove(channel_id);
+            }
+        }
+        save_hidden_channels(&self.state.read(cx).store, &self.hidden_channels);
+        cx.notify();
     }
 
     fn chats_body(&self, window_height: f32, cx: &mut Context<Self>) -> AnyElement {
@@ -1490,8 +1590,32 @@ impl SidebarView {
             let state = self.state.read(cx);
             let now = Utc::now();
             let offset = app_base::format::Zone::Local;
+            let show_done = self
+                .chat_filter
+                .has(crate::chat_filter::ChatFilterPill::Done);
+            let show_meetings = self
+                .chat_filter
+                .has(crate::chat_filter::ChatFilterPill::Meetings);
+            let searching = !self.chat_filter.text.trim().is_empty();
+            let inbox_chats: Vec<store::ChatRecord> = state
+                .sidebar
+                .chats
+                .iter()
+                .filter(|chat| {
+                    let is_done = self.done_chats.contains(&chat.id);
+                    if show_done {
+                        is_done
+                    } else {
+                        !is_done
+                            && (show_meetings
+                                || searching
+                                || !chat.kind.eq_ignore_ascii_case("meeting"))
+                    }
+                })
+                .cloned()
+                .collect();
             let input = SectionInput {
-                chats: &state.sidebar.chats,
+                chats: &inbox_chats,
                 directory: &state.directory,
                 collapsed: &state.collapsed,
                 expanded_lists: &state.expanded_lists,
@@ -1499,7 +1623,6 @@ impl SidebarView {
                 now,
                 offset,
             };
-            let searching = !self.chat_filter.text.trim().is_empty();
             let mut sections = if self.chat_filter.is_active() {
                 let mentioned = self.mentioned_chats(cx);
                 let selected_id = (!searching).then(|| self.selected_chat_id(cx)).flatten();
@@ -1650,6 +1773,7 @@ impl SidebarView {
                                     proposal_agents.get(&item.id).copied(),
                                     directory,
                                     &menu,
+                                    &cx.entity(),
                                 ));
                             } else {
                                 skipped_height += row_height;
@@ -1678,6 +1802,7 @@ impl SidebarView {
                             proposal_agents.get(&item.id).copied(),
                             directory,
                             &menu,
+                            &cx.entity(),
                         ));
                     } else {
                         skipped_height += row_height;
@@ -2673,12 +2798,14 @@ fn pill_key(pill: crate::chat_filter::ChatFilterPill) -> &'static str {
     use crate::chat_filter::ChatFilterPill;
     match pill {
         ChatFilterPill::Unread => "unread",
+        ChatFilterPill::Channels => "channels",
         ChatFilterPill::Mentions => "mentions",
         ChatFilterPill::Chats => "chats",
         ChatFilterPill::Direct => "direct",
         ChatFilterPill::Groups => "groups",
         ChatFilterPill::Meetings => "meetings",
         ChatFilterPill::Muted => "muted",
+        ChatFilterPill::Done => "done",
     }
 }
 
@@ -2686,19 +2813,68 @@ fn pill_from_key(key: &str) -> Option<crate::chat_filter::ChatFilterPill> {
     use crate::chat_filter::ChatFilterPill;
     match key {
         "unread" => Some(ChatFilterPill::Unread),
+        "channels" => Some(ChatFilterPill::Channels),
         "mentions" => Some(ChatFilterPill::Mentions),
         "chats" => Some(ChatFilterPill::Chats),
         "direct" => Some(ChatFilterPill::Direct),
         "groups" => Some(ChatFilterPill::Groups),
         "meetings" => Some(ChatFilterPill::Meetings),
         "muted" => Some(ChatFilterPill::Muted),
+        "done" => Some(ChatFilterPill::Done),
         _ => None,
+    }
+}
+
+const EXPERIMENTAL_DONE_CHATS_META_KEY: &str = "experimental_done_chats";
+
+fn load_done_chats(store: &Store) -> HashSet<String> {
+    let Some(raw) = store
+        .meta(EXPERIMENTAL_DONE_CHATS_META_KEY)
+        .ok()
+        .flatten()
+    else {
+        return HashSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn save_done_chats(store: &Store, done: &HashSet<String>) {
+    let list: Vec<&String> = done.iter().collect();
+    if let Ok(json) = serde_json::to_string(&list) {
+        let _ = store.set_meta(EXPERIMENTAL_DONE_CHATS_META_KEY, &json);
+    }
+}
+
+const EXPERIMENTAL_HIDDEN_CHANNELS_META_KEY: &str = "experimental_hidden_channels";
+
+fn load_hidden_channels(store: &Store) -> HashSet<String> {
+    let Some(raw) = store
+        .meta(EXPERIMENTAL_HIDDEN_CHANNELS_META_KEY)
+        .ok()
+        .flatten()
+    else {
+        return HashSet::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+fn save_hidden_channels(store: &Store, hidden: &HashSet<String>) {
+    let list: Vec<&String> = hidden.iter().collect();
+    if let Ok(json) = serde_json::to_string(&list) {
+        let _ = store.set_meta(EXPERIMENTAL_HIDDEN_CHANNELS_META_KEY, &json);
     }
 }
 
 fn load_chat_filter(store: &Store) -> ChatFilter {
     let mut filter = ChatFilter::default();
     let Some(raw) = store.meta(CHAT_FILTER_PILLS_META_KEY).ok().flatten() else {
+        filter.pills = DEFAULT_SCOPE_PILLS.to_vec();
         return filter;
     };
     let keys: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
@@ -2810,8 +2986,7 @@ impl Render for SidebarView {
         let window_height = f32::from(window.viewport_size().height);
         let body = match self.tab {
             SidebarTab::Activity => self.activity_panel.clone().into_any_element(),
-            SidebarTab::Chats => self.chats_body(window_height, cx),
-            SidebarTab::Channels => self.channels_body(window_height, cx),
+            SidebarTab::Chats | SidebarTab::Channels => self.unified_body(cx),
             SidebarTab::Agents => match &self.agents_panel {
                 Some(panel) => panel.clone().into_any_element(),
                 None => div().into_any_element(),
@@ -2819,27 +2994,16 @@ impl Render for SidebarView {
             SidebarTab::Calls | SidebarTab::Calendar => div().into_any_element(),
         };
         let header = match self.tab {
-            SidebarTab::Chats => Some(
+            SidebarTab::Chats | SidebarTab::Channels => Some(
                 v_flex()
                     .flex_none()
                     .child(
-                        page_header(&self.tab.title())
+                        page_header("Inbox")
                             .child(self.chat_list_menu_button(cx))
                             .child(self.filter_toggle_button(cx))
                             .child(self.new_chat_button(cx)),
                     )
                     .child(self.filter_bar(cx)),
-            ),
-            SidebarTab::Channels => Some(
-                v_flex()
-                    .flex_none()
-                    .child(
-                        page_header(&self.tab.title())
-                            .child(self.channel_list_menu_button(cx))
-                            .child(self.channel_filter_button(cx))
-                            .child(self.new_channel_items_button(cx)),
-                    )
-                    .child(self.channel_filter_bar(cx)),
             ),
             SidebarTab::Agents => Some(page_header(&self.tab.title())),
             SidebarTab::Activity | SidebarTab::Calls | SidebarTab::Calendar => None,

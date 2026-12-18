@@ -63,6 +63,7 @@ thread_local! {
 /// The regional format every label below uses; [`crate::regional::resolve`] builds it.
 pub fn set_date_style(style: Option<DateStyle>) {
     DATE_STYLE.with(|current| current.set(style));
+    teams_core::set_quote_time_format(style.map(|s| (s.day_month_year, s.clock)));
 }
 
 pub fn set_date_locale(locale: Option<&str>) {
@@ -115,6 +116,22 @@ impl DateStyle {
         DateStyle { first_day, ..self }
     }
 
+    pub fn with_date_patterns(
+        self,
+        day_month: &'static str,
+        day_month_year: &'static str,
+    ) -> DateStyle {
+        DateStyle {
+            day_month,
+            day_month_year,
+            ..self
+        }
+    }
+
+    pub fn day_month_year(&self) -> &'static str {
+        self.day_month_year
+    }
+
     pub fn twelve_hour(&self) -> bool {
         self.clock.contains("%p") || self.clock.contains("%P")
     }
@@ -129,7 +146,7 @@ impl DateStyle {
     }
 
     fn month_first(&self) -> bool {
-        self.day_month.starts_with("%-m")
+        self.day_month.starts_with("%-m") || self.day_month.starts_with("%m")
     }
 
     fn day_number(&self) -> &'static str {

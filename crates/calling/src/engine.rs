@@ -161,6 +161,7 @@ pub(crate) struct Inner {
     pub(crate) gate: Arc<tokio::sync::Mutex<()>>,
     pub(crate) relay: RelayCache,
     endpoint: Mutex<TrouterEndpoint>,
+    endpoint_base: tokio::sync::watch::Sender<String>,
     liveness: Liveness,
     routes: Mutex<HashMap<String, Route>>,
     rings: Mutex<HashMap<u64, mpsc::UnboundedSender<RingCommand>>>,
@@ -177,6 +178,21 @@ pub(crate) struct Inner {
 impl Inner {
     pub(crate) fn endpoint(&self) -> TrouterEndpoint {
         self.endpoint.lock().expect("endpoint lock").clone()
+    }
+
+    pub(crate) fn subscribe_endpoint_base(&self) -> tokio::sync::watch::Receiver<String> {
+        self.endpoint_base.subscribe()
+    }
+
+    pub(crate) fn update_route(&self, links: &CallbackLinks) {
+        if let Some(route) = self
+            .routes
+            .lock()
+            .expect("routes lock")
+            .get_mut(links.call_id())
+        {
+            route.acceptance_reply = acceptance_acknowledgement(links).to_string();
+        }
     }
 
     /// Makes sure the callback socket still delivers before a call hands out its address: a
@@ -361,6 +377,8 @@ impl CallEngine {
         };
         let (events, event_receiver) = mpsc::unbounded_channel();
         let (stop, stop_receiver) = oneshot::channel();
+        let (endpoint_base, _) =
+            tokio::sync::watch::channel(callback_base(&endpoint.trouter_uri));
         let inner = Arc::new(Inner {
             session,
             poll_session,
@@ -369,6 +387,7 @@ impl CallEngine {
             replier,
             gate: Arc::new(tokio::sync::Mutex::new(())),
             endpoint: Mutex::new(endpoint),
+            endpoint_base,
             liveness: realtime.liveness(),
             routes: Mutex::default(),
             rings: Mutex::default(),
@@ -514,7 +533,11 @@ async fn pump_realtime(mut realtime: Realtime, inner: Arc<Inner>, mut stop: ones
     loop {
         tokio::select! {
             event = realtime.recv() => match event {
-                Some(RealtimeEvent::Endpoint(endpoint)) => *inner.endpoint.lock().expect("endpoint lock") = endpoint,
+                Some(RealtimeEvent::Endpoint(endpoint)) => {
+                    let base = callback_base(&endpoint.trouter_uri);
+                    *inner.endpoint.lock().expect("endpoint lock") = endpoint;
+                    let _ = inner.endpoint_base.send(base);
+                }
                 Some(RealtimeEvent::Status(status)) => {
                     if last_status.as_ref() != Some(&status) {
                         inner.emit(EngineEvent::CallbackSocket(status.clone()));

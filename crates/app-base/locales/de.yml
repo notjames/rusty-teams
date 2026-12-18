@@ -2227,6 +2227,8 @@ attachments:
   limit_many: "Maximal %{max} Anhänge pro Nachricht. %{dropped} Dateien wurden nicht hinzugefügt."
   limit_one: "Maximal %{max} Anhänge pro Nachricht. 1 Datei wurde nicht hinzugefügt."
   loading_image: "Bild wird geladen"
+  image_unavailable: "Bild nicht verfügbar"
+  click_to_retry: "Zum erneuten Versuch klicken"
   not_shared: "Ihre Organisation erlaubt das Teilen mit diesem Chat nicht. Möglicherweise müssen die Personen Zugriff anfordern."
   read_failed: "%{name} konnte nicht gelesen werden."
   reading: "Wird gelesen ..."

@@ -13,11 +13,95 @@ const META_MARKDOWN_MODE: &str = "compose.markdown_mode";
 const META_ACTIONS_ON_RIGHT_CLICK: &str = "chat.message_actions_on_right_click";
 const META_CHANNEL_POST_ORDER: &str = "chat.channel_post_order";
 const META_CHANNEL_LAYOUT: &str = "chat.channel_layout_v2";
+const META_RECENT_ENABLED: &str = "sidebar.recent_enabled";
+const META_RECENT_DAYS: &str = "sidebar.recent_days";
+const META_RECENT_INCLUDE_DMS: &str = "sidebar.recent_include_dms";
+const META_RECENT_INCLUDE_GROUPS: &str = "sidebar.recent_include_groups";
+const META_RECENT_INCLUDE_MEETINGS: &str = "sidebar.recent_include_meetings";
+const META_RECENT_INCLUDE_CHANNELS: &str = "sidebar.recent_include_channels";
+
+pub const RECENT_MAX_DAYS: u8 = 7;
+pub const RECENT_DEFAULT_DAYS: u8 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecentSectionSettings {
+    pub enabled: bool,
+    pub days: u8,
+    pub include_dms: bool,
+    pub include_groups: bool,
+    pub include_meetings: bool,
+    pub include_channels: bool,
+}
+
+impl Default for RecentSectionSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            days: RECENT_DEFAULT_DAYS,
+            include_dms: true,
+            include_groups: true,
+            include_meetings: true,
+            include_channels: true,
+        }
+    }
+}
+
+impl RecentSectionSettings {
+    pub fn clamped_days(days: u8) -> u8 {
+        days.clamp(1, RECENT_MAX_DAYS)
+    }
+}
+
+fn read_meta_bool(store: &Store, key: &str, default: bool) -> bool {
+    match store.meta(key).ok().flatten().as_deref() {
+        Some("true" | "1") => true,
+        Some("false" | "0") => false,
+        _ => default,
+    }
+}
+
+pub fn stored_recent_settings(store: &Store) -> RecentSectionSettings {
+    let defaults = RecentSectionSettings::default();
+    let days = store
+        .meta(META_RECENT_DAYS)
+        .ok()
+        .flatten()
+        .and_then(|value| value.parse::<u8>().ok())
+        .map(RecentSectionSettings::clamped_days)
+        .unwrap_or(defaults.days);
+    RecentSectionSettings {
+        enabled: read_meta_bool(store, META_RECENT_ENABLED, defaults.enabled),
+        days,
+        include_dms: read_meta_bool(store, META_RECENT_INCLUDE_DMS, defaults.include_dms),
+        include_groups: read_meta_bool(store, META_RECENT_INCLUDE_GROUPS, defaults.include_groups),
+        include_meetings: read_meta_bool(
+            store,
+            META_RECENT_INCLUDE_MEETINGS,
+            defaults.include_meetings,
+        ),
+        include_channels: read_meta_bool(
+            store,
+            META_RECENT_INCLUDE_CHANNELS,
+            defaults.include_channels,
+        ),
+    }
+}
+
+fn save_recent_settings(store: &Store, settings: RecentSectionSettings) {
+    let b = |v: bool| if v { "true" } else { "false" };
+    let days = RecentSectionSettings::clamped_days(settings.days).to_string();
+    let _ = store.set_meta(META_RECENT_ENABLED, b(settings.enabled));
+    let _ = store.set_meta(META_RECENT_DAYS, &days);
+    let _ = store.set_meta(META_RECENT_INCLUDE_DMS, b(settings.include_dms));
+    let _ = store.set_meta(META_RECENT_INCLUDE_GROUPS, b(settings.include_groups));
+    let _ = store.set_meta(META_RECENT_INCLUDE_MEETINGS, b(settings.include_meetings));
+    let _ = store.set_meta(META_RECENT_INCLUDE_CHANNELS, b(settings.include_channels));
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ChannelLayout {
-    Posts,
     #[default]
+    Posts,
     Threads,
 }
 
@@ -31,8 +115,8 @@ impl ChannelLayout {
 
     fn from_meta(value: Option<&str>) -> Self {
         match value {
-            Some("posts") => Self::Posts,
-            _ => Self::Threads,
+            Some("threads") => Self::Threads,
+            _ => Self::Posts,
         }
     }
 }
@@ -188,6 +272,22 @@ impl AppState {
         cx.notify();
     }
 
+    pub fn set_recent_settings(
+        &mut self,
+        mut settings: RecentSectionSettings,
+        cx: &mut Context<Self>,
+    ) {
+        settings.days = RecentSectionSettings::clamped_days(settings.days);
+        if self.recent_settings == settings {
+            return;
+        }
+        self.recent_settings = settings;
+        save_recent_settings(&self.store, settings);
+        cx.emit(AppEvent::Sidebar);
+        cx.emit(AppEvent::ChatSettings);
+        cx.notify();
+    }
+
     pub fn chat_desktop_notifications(&self, chat_id: &str) -> DesktopNotifications {
         match &self.engine {
             Some(engine) => engine.chat_desktop_notifications(chat_id),
@@ -287,5 +387,38 @@ mod tests {
             stored_channel_post_order(&store),
             ChannelPostOrder::NewestFirst
         );
+    }
+
+    #[test]
+    fn recent_settings_default_to_three_days_and_clamp_to_seven() {
+        let store = Store::open_in_memory().unwrap();
+        let defaults = stored_recent_settings(&store);
+        assert_eq!(defaults, RecentSectionSettings::default());
+        assert!(defaults.enabled);
+        assert_eq!(defaults.days, 3);
+        assert!(defaults.include_dms);
+        assert!(defaults.include_groups);
+        assert!(defaults.include_meetings);
+        assert!(defaults.include_channels);
+
+        let custom = RecentSectionSettings {
+            enabled: false,
+            days: 99,
+            include_dms: true,
+            include_groups: false,
+            include_meetings: false,
+            include_channels: true,
+        };
+        save_recent_settings(&store, custom);
+        let loaded = stored_recent_settings(&store);
+        assert!(!loaded.enabled);
+        assert_eq!(loaded.days, RECENT_MAX_DAYS);
+        assert!(loaded.include_dms);
+        assert!(!loaded.include_groups);
+        assert!(!loaded.include_meetings);
+        assert!(loaded.include_channels);
+
+        store.set_meta(META_RECENT_DAYS, "0").unwrap();
+        assert_eq!(stored_recent_settings(&store).days, 1);
     }
 }

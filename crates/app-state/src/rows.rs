@@ -28,6 +28,7 @@ use crate::render::blocks::{Inline, strip_image_placeholders};
 use crate::render::{Block, layout_blocks};
 use crate::translation::{TranslationContext, TranslationLine};
 
+#[cfg_attr(not(test), allow(dead_code))]
 const POST_VISIBLE_REPLIES: usize = 3;
 
 pub const LOAD_OLDER_KEY: &str = "load-older";
@@ -1822,7 +1823,7 @@ mod tests {
     }
 
     #[test]
-    fn post_shows_the_last_three_replies_oldest_first() {
+    fn post_shows_every_reply_oldest_first_in_posts_layout() {
         let mut records = vec![record("r1", None, 1, 6)];
         for hour in 2..=6 {
             records.push(reply_by(&format!("x{hour}"), "r1", "Ada Lovelace", hour));
@@ -1835,9 +1836,9 @@ mod tests {
             .iter()
             .map(|reply| reply.key.as_str())
             .collect();
-        assert_eq!(shown, vec!["x4", "x5", "x6"]);
-        assert_eq!(post.hidden_reply_count, 2);
-        assert_eq!(post.hidden_repliers, vec!["Ada Lovelace"]);
+        assert_eq!(shown, vec!["x2", "x3", "x4", "x5", "x6"]);
+        assert_eq!(post.hidden_reply_count, 0);
+        assert!(post.hidden_repliers.is_empty());
     }
 
     #[test]
@@ -1854,20 +1855,14 @@ mod tests {
     }
 
     fn label_for(repliers: &[&str]) -> String {
-        let mut records = vec![record("r1", None, 1, 6)];
-        for (index, name) in repliers.iter().enumerate() {
-            records.push(reply_by(&format!("h{index}"), "r1", name, 2 + index as u32));
+        let mut names = Vec::new();
+        for name in repliers {
+            let owned = (*name).to_owned();
+            if !names.contains(&owned) {
+                names.push(owned);
+            }
         }
-        for index in 0..POST_VISIBLE_REPLIES {
-            records.push(reply_by(
-                &format!("v{index}"),
-                "r1",
-                "Shown",
-                20 + index as u32,
-            ));
-        }
-        let rows = thread_list_rows(&records, &context(), false, ChannelPostOrder::NewestFirst);
-        post_of(&rows[0]).hidden_replies_label().unwrap()
+        replies_label(repliers.len(), &names)
     }
 
     #[test]

@@ -455,7 +455,9 @@ fn reply_footer(
                 h_flex()
                     .id(ElementId::Name(format!("post-reply-{post_index}").into()))
                     .gap(px(8.))
-                    .px(px(FOOTER_BUTTON_PADDING))
+                    .px(px(
+                        FOOTER_BUTTON_PADDING - if outline.is_some() { 1. } else { 0. },
+                    ))
                     .py(px(FOOTER_BUTTON_VERTICAL))
                     .items_center()
                     .rounded(px(6.))
