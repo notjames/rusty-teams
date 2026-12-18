@@ -401,6 +401,7 @@ pub struct SidebarView {
     done_chats: HashSet<String>,
     hidden_channels: HashSet<String>,
     collapsed_unified: HashSet<&'static str>,
+    unified_section_order: Vec<unified::InboxSection>,
     selecting_month: Option<String>,
     selected_days: HashSet<String>,
     long_press_task: Option<Task<()>>,
@@ -538,6 +539,7 @@ impl SidebarView {
                 load_date_group_window(store),
             )
         };
+        let unified_section_order = unified::load_section_order(&state.read(cx).store);
         SidebarView {
             state,
             tab,
@@ -555,6 +557,7 @@ impl SidebarView {
             done_chats,
             hidden_channels,
             collapsed_unified: HashSet::from(["meetings", "archive", "hidden-channels"]),
+            unified_section_order,
             selecting_month: None,
             selected_days: HashSet::new(),
             long_press_task: None,
