@@ -4138,7 +4138,7 @@ mod frames {
     fn menu_items_keep_one_icon_gap_and_centred_icons(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(1280.), px(1600.)));
+        visual.simulate_resize(size(px(1280.), px(4000.)));
         let chat_row: &'static str = Box::leak(chat_row_selector(MENU_CHAT).into_boxed_str());
         collect(&mut visual, Some(chat_row));
         let mut found = Vec::new();

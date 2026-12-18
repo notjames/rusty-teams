@@ -401,6 +401,7 @@ pub struct SidebarView {
     done_chats: HashSet<String>,
     hidden_channels: HashSet<String>,
     collapsed_unified: HashSet<&'static str>,
+    unified_section_order: Vec<unified::InboxSection>,
     selecting_month: Option<String>,
     selected_days: HashSet<String>,
     long_press_task: Option<Task<()>>,
@@ -538,6 +539,7 @@ impl SidebarView {
                 load_date_group_window(store),
             )
         };
+        let unified_section_order = unified::load_section_order(&state.read(cx).store);
         SidebarView {
             state,
             tab,
@@ -555,6 +557,7 @@ impl SidebarView {
             done_chats,
             hidden_channels,
             collapsed_unified: HashSet::from(["meetings", "archive", "hidden-channels"]),
+            unified_section_order,
             selecting_month: None,
             selected_days: HashSet::new(),
             long_press_task: None,
@@ -2791,6 +2794,7 @@ fn pill_key(pill: crate::chat_filter::ChatFilterPill) -> &'static str {
     use crate::chat_filter::ChatFilterPill;
     match pill {
         ChatFilterPill::Unread => "unread",
+        ChatFilterPill::Channels => "channels",
         ChatFilterPill::Mentions => "mentions",
         ChatFilterPill::Chats => "chats",
         ChatFilterPill::Direct => "direct",
@@ -2805,6 +2809,7 @@ fn pill_from_key(key: &str) -> Option<crate::chat_filter::ChatFilterPill> {
     use crate::chat_filter::ChatFilterPill;
     match key {
         "unread" => Some(ChatFilterPill::Unread),
+        "channels" => Some(ChatFilterPill::Channels),
         "mentions" => Some(ChatFilterPill::Mentions),
         "chats" => Some(ChatFilterPill::Chats),
         "direct" => Some(ChatFilterPill::Direct),

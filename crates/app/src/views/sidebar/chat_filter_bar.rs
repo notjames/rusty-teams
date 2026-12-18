@@ -235,21 +235,25 @@ impl SidebarView {
     fn filter_pills(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let row1: Vec<AnyElement> = [
             ChatFilterPill::Unread,
+            ChatFilterPill::Channels,
             ChatFilterPill::Direct,
-            ChatFilterPill::Groups,
         ]
         .into_iter()
         .map(|pill| self.filter_pill(pill, cx).into_any_element())
         .collect();
-        let row2: Vec<AnyElement> = [ChatFilterPill::Meetings, ChatFilterPill::Done]
-            .into_iter()
-            .chain(
-                ChatFilterPill::OVERFLOW
-                    .into_iter()
-                    .filter(|pill| self.chat_filter.has(*pill)),
-            )
-            .map(|pill| self.filter_pill(pill, cx).into_any_element())
-            .collect();
+        let row2: Vec<AnyElement> = [
+            ChatFilterPill::Groups,
+            ChatFilterPill::Meetings,
+            ChatFilterPill::Done,
+        ]
+        .into_iter()
+        .chain(
+            ChatFilterPill::OVERFLOW
+                .into_iter()
+                .filter(|pill| self.chat_filter.has(*pill)),
+        )
+        .map(|pill| self.filter_pill(pill, cx).into_any_element())
+        .collect();
         v_flex()
             .debug_selector(|| FILTER_PILLS_TAG.into())
             .px(px(SIDE_INSET))
