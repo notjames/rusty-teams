@@ -1498,6 +1498,7 @@ impl SidebarView {
                 team.team_id
             )))
             .h(px(COMPACT_ROW_HEIGHT))
+            .flex_none()
             .mx(px(8.))
             .px(px(6.))
             .gap(px(6.))
@@ -1581,6 +1582,7 @@ impl SidebarView {
                 item.channel.id
             )))
             .h(px(COMPACT_ROW_HEIGHT))
+            .flex_none()
             .mx(px(8.))
             .pl(px(22.))
             .pr(px(8.))
@@ -1719,6 +1721,7 @@ impl SidebarView {
         h_flex()
             .id(SharedString::from(format!("unified-{scope}-chat-{}", chat.id)))
             .h(px(COMPACT_ROW_HEIGHT))
+            .flex_none()
             .mx(px(8.))
             .px(px(8.))
             .gap(px(8.))
