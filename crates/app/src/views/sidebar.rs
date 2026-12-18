@@ -929,8 +929,6 @@ impl SidebarView {
                                 });
                             }),
                     )
-                    .separator()
-                    .item(new_section_item(&state, read_only))
                 }
             })
     }
