@@ -25,6 +25,110 @@ const COMPACT_ROW_HEIGHT: f32 = 28.;
 const SECTION_HEADER_HEIGHT: f32 = 26.;
 const COMPACT_AVATAR_SIZE: f32 = 20.;
 
+const SECTION_ORDER_META_KEY: &str = "sidebar_unified_section_order";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum InboxSection {
+    Recent,
+    TeamsChannels,
+    DirectMessages,
+    Meetings,
+}
+
+impl InboxSection {
+    pub(super) const DEFAULT_ORDER: [Self; 4] = [
+        Self::Recent,
+        Self::TeamsChannels,
+        Self::DirectMessages,
+        Self::Meetings,
+    ];
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::TeamsChannels => "channels",
+            Self::DirectMessages => "dms",
+            Self::Meetings => "meetings",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Recent => "Recent",
+            Self::TeamsChannels => "Teams Channels",
+            Self::DirectMessages => "Direct Messages",
+            Self::Meetings => "Meetings",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key.trim() {
+            "recent" => Some(Self::Recent),
+            "channels" => Some(Self::TeamsChannels),
+            "dms" => Some(Self::DirectMessages),
+            "meetings" => Some(Self::Meetings),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct DraggedInboxSection {
+    section: InboxSection,
+    title: &'static str,
+}
+
+pub(super) fn load_section_order(store: &store::Store) -> Vec<InboxSection> {
+    let mut order = Vec::with_capacity(InboxSection::DEFAULT_ORDER.len());
+    if let Ok(Some(raw)) = store.meta(SECTION_ORDER_META_KEY) {
+        for part in raw.split(',') {
+            if let Some(section) = InboxSection::from_key(part)
+                && !order.contains(&section)
+            {
+                order.push(section);
+            }
+        }
+    }
+    for section in InboxSection::DEFAULT_ORDER {
+        if !order.contains(&section) {
+            order.push(section);
+        }
+    }
+    order
+}
+
+fn save_section_order(store: &store::Store, order: &[InboxSection]) {
+    let raw: Vec<&str> = order.iter().map(|s| s.key()).collect();
+    let _ = store.set_meta(SECTION_ORDER_META_KEY, &raw.join(","));
+}
+
+fn reorder_section(order: &mut Vec<InboxSection>, from: InboxSection, to: InboxSection) -> bool {
+    if from == to {
+        return false;
+    }
+    let Some(from_idx) = order.iter().position(|&s| s == from) else {
+        return false;
+    };
+    let Some(to_idx) = order.iter().position(|&s| s == to) else {
+        return false;
+    };
+    let item = order.remove(from_idx);
+    order.insert(to_idx, item);
+    true
+}
+
+fn move_section(order: &mut [InboxSection], section: InboxSection, delta: isize) -> bool {
+    let Some(idx) = order.iter().position(|&s| s == section) else {
+        return false;
+    };
+    let target = idx as isize + delta;
+    if target < 0 || target as usize >= order.len() {
+        return false;
+    }
+    order.swap(idx, target as usize);
+    true
+}
+
 struct UnifiedTeam {
     team_id: String,
     team_name: String,
@@ -131,6 +235,140 @@ impl SidebarView {
         cx.notify();
     }
 
+    fn reorder_inbox_section(
+        &mut self,
+        from: InboxSection,
+        to: InboxSection,
+        cx: &mut Context<Self>,
+    ) {
+        if reorder_section(&mut self.unified_section_order, from, to) {
+            save_section_order(&self.state.read(cx).store, &self.unified_section_order);
+            cx.notify();
+        }
+    }
+
+    fn move_inbox_section(&mut self, section: InboxSection, delta: isize, cx: &mut Context<Self>) {
+        if move_section(&mut self.unified_section_order, section, delta) {
+            save_section_order(&self.state.read(cx).store, &self.unified_section_order);
+            cx.notify();
+        }
+    }
+
+    fn reset_inbox_section_order(&mut self, cx: &mut Context<Self>) {
+        let default_order = InboxSection::DEFAULT_ORDER.to_vec();
+        if self.unified_section_order != default_order {
+            self.unified_section_order = default_order;
+            save_section_order(&self.state.read(cx).store, &self.unified_section_order);
+            cx.notify();
+        }
+    }
+
+    fn inbox_section_heading(
+        &self,
+        section: InboxSection,
+        is_first_rendered: bool,
+        sidebar: &Entity<Self>,
+    ) -> AnyElement {
+        let cobalt = rgb(0x2563eb);
+        let rust = theme::accent_text();
+        let pos = self
+            .unified_section_order
+            .iter()
+            .position(|&s| s == section)
+            .unwrap_or(0);
+        let can_move_up = pos > 0;
+        let can_move_down = pos + 1 < self.unified_section_order.len();
+        let is_default = self.unified_section_order.as_slice() == InboxSection::DEFAULT_ORDER;
+        let dragged = DraggedInboxSection {
+            section,
+            title: section.title(),
+        };
+        let drop_sidebar = sidebar.clone();
+        let menu_sidebar = sidebar.clone();
+
+        v_flex()
+            .w_full()
+            .child(
+                div()
+                    .when(!is_first_rendered, |el| el.mt(px(14.)))
+                    .w_full()
+                    .h(px(2.))
+                    .bg(cobalt),
+            )
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!(
+                        "unified-top-section-{}",
+                        section.key()
+                    )))
+                    .mt(px(12.))
+                    .px(px(16.))
+                    .pb(px(4.))
+                    .items_center()
+                    .rounded(px(4.))
+                    .cursor_grab()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rust)
+                    .child(section.title())
+                    .on_drag(dragged, |dragged, _, _, cx| {
+                        let title = dragged.title.to_owned();
+                        cx.new(|_| super::DragGhost { title })
+                    })
+                    .drag_over::<DraggedInboxSection>(|style, _, _, _| {
+                        style.bg(theme::drop_background())
+                    })
+                    .on_drop(move |dragged: &DraggedInboxSection, _, cx| {
+                        let from = dragged.section;
+                        drop_sidebar.update(cx, |this, cx| {
+                            this.reorder_inbox_section(from, section, cx);
+                        });
+                    })
+                    .context_menu(move |popup, _, _| {
+                        let mut popup = popup;
+                        if can_move_up {
+                            let sb = menu_sidebar.clone();
+                            popup = popup.item(
+                                PopupMenuItem::new("Move section up")
+                                    .icon(menu_icon(IconName::ArrowUp))
+                                    .on_click(move |_, _, cx| {
+                                        sb.update(cx, |this, cx| {
+                                            this.move_inbox_section(section, -1, cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        if can_move_down {
+                            let sb = menu_sidebar.clone();
+                            popup = popup.item(
+                                PopupMenuItem::new("Move section down")
+                                    .icon(menu_icon(IconName::ArrowDown))
+                                    .on_click(move |_, _, cx| {
+                                        sb.update(cx, |this, cx| {
+                                            this.move_inbox_section(section, 1, cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        if !is_default {
+                            let sb = menu_sidebar.clone();
+                            popup = popup.separator().item(
+                                PopupMenuItem::new("Reset section order").on_click(
+                                    move |_, _, cx| {
+                                        sb.update(cx, |this, cx| {
+                                            this.reset_inbox_section_order(cx);
+                                        });
+                                    },
+                                ),
+                            );
+                        }
+                        popup
+                    }),
+            )
+            .child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust))
+            .into_any_element()
+    }
+
     pub(super) fn set_date_group_overrides(
         &mut self,
         keys: &[String],
@@ -178,12 +416,19 @@ impl SidebarView {
     pub(super) fn unified_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let show_done = self.chat_filter.has(ChatFilterPill::Done);
         let only_unread = self.chat_filter.has(ChatFilterPill::Unread);
+        let only_channels = self.chat_filter.has(ChatFilterPill::Channels);
         let only_direct = self.chat_filter.has(ChatFilterPill::Direct);
         let only_groups = self.chat_filter.has(ChatFilterPill::Groups);
         let only_meetings = self.chat_filter.has(ChatFilterPill::Meetings);
+        let has_type_filter = only_channels || only_direct || only_groups || only_meetings;
+        let show_channels_section = !show_done && (!has_type_filter || only_channels);
+        let show_dms_bucket = !show_done && (!has_type_filter || only_direct);
+        let show_groups_bucket = !show_done && (!has_type_filter || only_groups);
+        let show_dm_section = show_done || show_dms_bucket || show_groups_bucket;
+        let show_meetings_section = !show_done && (!has_type_filter || only_meetings);
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
-        let any_unread_filter = only_unread || self.channel_filter.unread_only;
+        let any_unread_filter = only_unread;
 
         let (
             selected,
@@ -218,11 +463,12 @@ impl SidebarView {
                 &state.sidebar.teams,
                 &pinned_set,
                 query,
-                any_unread_filter,
+                false,
             );
-            let channels_unread_only = self.channel_filter.unread_only;
+            let channels_unread_only = only_unread;
             let mut teams: Vec<UnifiedTeam> = Vec::new();
             let mut hidden_teams: Vec<UnifiedTeam> = Vec::new();
+            if show_channels_section {
             for entry in &state.sidebar.teams {
                 let mut all_channels = Vec::new();
                 collect_team_channels(
@@ -268,6 +514,7 @@ impl SidebarView {
             }
             teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
             hidden_teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
+            }
 
             let mut dms: Vec<ChatRecord> = Vec::new();
             let mut groups: Vec<ChatRecord> = Vec::new();
@@ -294,20 +541,17 @@ impl SidebarView {
                 }
                 let is_meeting = chat.kind.eq_ignore_ascii_case("meeting");
                 if is_meeting {
-                    if !only_direct && !only_groups {
+                    if show_meetings_section {
                         meetings.push(chat.clone());
                     }
                     continue;
                 }
-                if only_meetings {
-                    continue;
-                }
                 let direct = is_one_on_one(chat);
                 if direct {
-                    if only_direct || !only_groups {
+                    if show_dms_bucket {
                         dms.push(chat.clone());
                     }
-                } else if only_groups || !only_direct {
+                } else if show_groups_bucket {
                     groups.push(chat.clone());
                 }
             }
@@ -357,166 +601,81 @@ impl SidebarView {
         }
 
         let cobalt = rgb(0x2563eb);
-        let rust = theme::accent_text();
+        let section_order = self.unified_section_order.clone();
+        let mut rendered_any = false;
 
-        // Thick cobalt blue separator line below the top filter box
-        list = list.child(div().w_full().h(px(2.)).bg(cobalt));
-
-        // Optional "Recent" section at the top of the Inbox pane (pointers only)
-        if recent_settings.enabled {
-            let recent_expanded = searching
-                || (any_unread_filter
-                    && recent_items.iter().any(|item| match &item.entry {
-                        RecentEntry::Chat(chat) => chat.unread,
-                        RecentEntry::Channel { channel, .. } => channel.unread,
-                    }))
-                || !self.collapsed_unified.contains("recent");
-            list = list.child(
-                div()
-                    .mt(px(14.))
-                    .px(px(16.))
-                    .pb(px(4.))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rust)
-                    .child("Recent"),
-            );
-            list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
-            list = list.child(self.unified_section_header_colored(
-                "recent",
-                "RECENT",
-                recent_items.len(),
-                recent_expanded,
-                Some(cobalt.into()),
-                cx,
-            ));
-            if recent_expanded {
-                if recent_items.is_empty() {
-                    list = list.child(empty_hint(if any_unread_filter {
-                        "No recent unread conversations"
-                    } else {
-                        "No recent conversations"
-                    }));
-                } else {
-                    for item in &recent_items {
-                        match &item.entry {
-                            RecentEntry::Chat(chat) => {
-                                let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
-                                list = list.child(self.unified_chat_row(
-                                    chat,
-                                    &self.state.read(cx).directory,
-                                    &menu_context,
-                                    is_sel,
-                                    &sidebar_entity,
-                                    "recent",
-                                ));
-                            }
-                            RecentEntry::Channel { team_name, channel } => {
-                                let is_sel =
-                                    selected == Some(Selection::Channel(channel.channel.id.clone()));
-                                list = list.child(self.unified_channel_row(
-                                    channel,
-                                    is_sel,
-                                    &sidebar_entity,
-                                    "recent",
-                                    Some(team_name.as_str()),
-                                ));
+        for section in section_order {
+            match section {
+                InboxSection::Recent => {
+                    if !recent_settings.enabled {
+                        continue;
+                    }
+                    list = list.child(self.inbox_section_heading(
+                        InboxSection::Recent,
+                        !rendered_any,
+                        &sidebar_entity,
+                    ));
+                    rendered_any = true;
+                    let recent_expanded = searching
+                        || (any_unread_filter
+                            && recent_items.iter().any(|item| match &item.entry {
+                                RecentEntry::Chat(chat) => chat.unread,
+                                RecentEntry::Channel { channel, .. } => channel.unread,
+                            }))
+                        || !self.collapsed_unified.contains("recent");
+                    list = list.child(self.unified_section_header_colored(
+                        "recent",
+                        "RECENT",
+                        recent_items.len(),
+                        recent_expanded,
+                        Some(cobalt.into()),
+                        cx,
+                    ));
+                    if recent_expanded {
+                        if recent_items.is_empty() {
+                            list = list.child(empty_hint("No recent conversations"));
+                        } else {
+                            for item in &recent_items {
+                                match &item.entry {
+                                    RecentEntry::Chat(chat) => {
+                                        let is_sel =
+                                            selected == Some(Selection::Chat(chat.id.clone()));
+                                        list = list.child(self.unified_chat_row(
+                                            chat,
+                                            &self.state.read(cx).directory,
+                                            &menu_context,
+                                            is_sel,
+                                            &sidebar_entity,
+                                            "recent",
+                                        ));
+                                    }
+                                    RecentEntry::Channel { team_name, channel } => {
+                                        let is_sel = selected
+                                            == Some(Selection::Channel(channel.channel.id.clone()));
+                                        list = list.child(self.unified_channel_row(
+                                            channel,
+                                            is_sel,
+                                            &sidebar_entity,
+                                            "recent",
+                                            Some(team_name.as_str()),
+                                        ));
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-            list = list.child(div().mt(px(14.)).w_full().h(px(2.)).bg(cobalt));
-        }
-
-        // Static "Teams Channels" heading (rust color) + rust underline
-        let total_channels: usize = teams.iter().map(|t| t.channels.len()).sum();
-        let channels_unread_only = self.channel_filter.unread_only;
-        list = list.child(
-            div()
-                .mt(px(14.))
-                .px(px(16.))
-                .pb(px(4.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rust)
-                .child("Teams Channels"),
-        );
-        list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
-
-        // Select buttons (All / Unread) + breathing room below
-        let all_sidebar = sidebar_entity.clone();
-        let unread_sidebar = sidebar_entity.clone();
-        list = list.child(
-            h_flex()
-                .px(px(16.))
-                .pb(px(12.))
-                .gap(px(6.))
-                .child(
-                    div()
-                        .id("unified-channels-all")
-                        .h(px(22.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .text_size(px(11.))
-                        .cursor_pointer()
-                        .when(!channels_unread_only, |el| {
-                            el.bg(theme::accent()).text_color(theme::on_accent())
-                        })
-                        .when(channels_unread_only, |el| {
-                            el.bg(theme::surface_raised())
-                                .text_color(theme::text_soft())
-                                .hover(|el| el.bg(theme::border_strong()))
-                        })
-                        .child("All")
-                        .on_click(move |_, _, cx| {
-                            all_sidebar.update(cx, |this, cx| {
-                                if this.channel_filter.unread_only {
-                                    this.channel_filter.unread_only = false;
-                                    super::save_channel_unread_only(
-                                        &this.state.read(cx).store,
-                                        false,
-                                    );
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                )
-                .child(
-                    div()
-                        .id("unified-channels-unread")
-                        .h(px(22.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .text_size(px(11.))
-                        .cursor_pointer()
-                        .when(channels_unread_only, |el| {
-                            el.bg(theme::accent()).text_color(theme::on_accent())
-                        })
-                        .when(!channels_unread_only, |el| {
-                            el.bg(theme::surface_raised())
-                                .text_color(theme::text_soft())
-                                .hover(|el| el.bg(theme::border_strong()))
-                        })
-                        .child("Unread")
-                        .on_click(move |_, _, cx| {
-                            unread_sidebar.update(cx, |this, cx| {
-                                if !this.channel_filter.unread_only {
-                                    this.channel_filter.unread_only = true;
-                                    super::save_channel_unread_only(
-                                        &this.state.read(cx).store,
-                                        true,
-                                    );
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                ),
-        );
+                InboxSection::TeamsChannels => {
+                    if !show_channels_section {
+                        continue;
+                    }
+                    list = list.child(self.inbox_section_heading(
+                        InboxSection::TeamsChannels,
+                        !rendered_any,
+                        &sidebar_entity,
+                    ));
+                    rendered_any = true;
+                    let total_channels: usize = teams.iter().map(|t| t.channels.len()).sum();
 
         // Folded "CHANNELS" section (hierarchical: Team -> Channels, cobalt blue title)
         let channels_has_unread = teams.iter().any(|t| t.unread);
@@ -533,7 +692,7 @@ impl SidebarView {
         ));
         if channels_expanded {
             if teams.is_empty() {
-                list = list.child(empty_hint(if channels_unread_only {
+                list = list.child(empty_hint(if only_unread {
                     "No unread channels"
                 } else {
                     "No matching channels"
@@ -621,27 +780,17 @@ impl SidebarView {
             }
         }
 
-        // Separator between Teams Channels and Direct Messages (matches top cobalt line)
-        list = list.child(
-            div()
-                .mt(px(14.))
-                .w_full()
-                .h(px(2.))
-                .bg(cobalt),
-        );
-
-        // Static "Direct Messages" heading + rust separation line
-        list = list.child(
-            div()
-                .mt(px(12.))
-                .px(px(16.))
-                .pb(px(4.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rust)
-                .child("Direct Messages"),
-        );
-        list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
+                }
+                InboxSection::DirectMessages => {
+                    if !show_dm_section {
+                        continue;
+                    }
+                    list = list.child(self.inbox_section_heading(
+                        InboxSection::DirectMessages,
+                        !rendered_any,
+                        &sidebar_entity,
+                    ));
+                    rendered_any = true;
 
         if show_done {
             list = list.child(self.unified_archive_section(
@@ -656,9 +805,9 @@ impl SidebarView {
             ));
         } else {
             // 3. Messages & Group Messages sections (kept in their own respective buckets)
-            if !only_meetings {
-                let show_dms = only_direct || !only_groups;
-                let show_groups = only_groups || !only_direct;
+            if show_dms_bucket || show_groups_bucket {
+                let show_dms = show_dms_bucket;
+                let show_groups = show_groups_bucket;
                 let now = Utc::now();
                 for (visible, sec_key, sec_label, key_prefix, row_scope, empty_msg, bucket) in [
                     (
@@ -870,27 +1019,33 @@ impl SidebarView {
                     }
                 }
             }
-
-            // 4. MEETINGS section (separated like Teams Channels / Direct Messages)
-            if !only_direct && !only_groups && (!meetings.is_empty() || only_meetings) {
-                list = list.child(
-                    div()
-                        .mt(px(14.))
-                        .w_full()
-                        .h(px(2.))
-                        .bg(cobalt),
-                );
-                list = list.child(
-                    div()
-                        .mt(px(12.))
-                        .px(px(16.))
-                        .pb(px(4.))
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rust)
-                        .child("Meetings"),
-                );
-                list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
+            // ARCHIVE section under a divider line (collapsed by default, date-folded)
+            if !done_list.is_empty() {
+                let archive_has_unread = done_list.iter().any(|c| c.unread);
+                let archive_expanded = searching
+                    || (any_unread_filter && archive_has_unread)
+                    || !self.collapsed_unified.contains("archive");
+                list = list.child(self.unified_archive_section(
+                    &done_list,
+                    &selected,
+                    &menu_context,
+                    &sidebar_entity,
+                    archive_expanded,
+                    searching || (any_unread_filter && archive_has_unread),
+                    true,
+                    cx,
+                ));
+            }
+        }
+                }
+                InboxSection::Meetings => {
+                    if show_meetings_section && (!meetings.is_empty() || only_meetings) {
+                        list = list.child(self.inbox_section_heading(
+                            InboxSection::Meetings,
+                            !rendered_any,
+                            &sidebar_entity,
+                        ));
+                        rendered_any = true;
 
                 let expanded = only_meetings
                     || searching
@@ -1293,22 +1448,7 @@ impl SidebarView {
                     }
                 }
             }
-            // 5. ARCHIVE section under a divider line (collapsed by default, date-folded)
-            if !done_list.is_empty() {
-                let archive_has_unread = done_list.iter().any(|c| c.unread);
-                let archive_expanded = searching
-                    || (any_unread_filter && archive_has_unread)
-                    || !self.collapsed_unified.contains("archive");
-                list = list.child(self.unified_archive_section(
-                    &done_list,
-                    &selected,
-                    &menu_context,
-                    &sidebar_entity,
-                    archive_expanded,
-                    searching || (any_unread_filter && archive_has_unread),
-                    true,
-                    cx,
-                ));
+                }
             }
         }
 
@@ -2294,7 +2434,10 @@ mod tests {
     use chrono::{Duration, Utc};
     use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord, TeamRights};
 
-    use super::{RecentEntry, RecentItem, collect_recent_items};
+    use super::{
+        InboxSection, RecentEntry, RecentItem, collect_recent_items, load_section_order,
+        move_section, reorder_section, save_section_order,
+    };
     use crate::chat_settings_actions::RecentSectionSettings;
 
     fn test_chat(id: &str, kind: &str, ts: chrono::DateTime<Utc>, unread: bool) -> ChatRecord {
@@ -2423,5 +2566,55 @@ mod tests {
         );
         let ids: Vec<&str> = filtered.iter().map(item_id).collect();
         assert_eq!(ids, vec!["dm", "ch"]);
+    }
+
+    #[test]
+    fn inbox_section_order_persists_reorders_and_appends_missing_defaults() {
+        let store = store::Store::open_in_memory().unwrap();
+        let mut order = load_section_order(&store);
+        assert_eq!(order, InboxSection::DEFAULT_ORDER);
+
+        assert!(reorder_section(
+            &mut order,
+            InboxSection::Meetings,
+            InboxSection::Recent
+        ));
+        assert_eq!(
+            order,
+            vec![
+                InboxSection::Meetings,
+                InboxSection::Recent,
+                InboxSection::TeamsChannels,
+                InboxSection::DirectMessages,
+            ]
+        );
+
+        assert!(move_section(&mut order, InboxSection::Recent, 1));
+        assert_eq!(
+            order,
+            vec![
+                InboxSection::Meetings,
+                InboxSection::TeamsChannels,
+                InboxSection::Recent,
+                InboxSection::DirectMessages,
+            ]
+        );
+        assert!(!move_section(&mut order, InboxSection::Meetings, -1));
+
+        save_section_order(&store, &order);
+        assert_eq!(load_section_order(&store), order);
+
+        store
+            .set_meta("sidebar_unified_section_order", "dms,unknown,dms")
+            .unwrap();
+        assert_eq!(
+            load_section_order(&store),
+            vec![
+                InboxSection::DirectMessages,
+                InboxSection::Recent,
+                InboxSection::TeamsChannels,
+                InboxSection::Meetings,
+            ]
+        );
     }
 }

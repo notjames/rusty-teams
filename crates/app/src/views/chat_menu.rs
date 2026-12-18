@@ -78,6 +78,35 @@ pub(crate) fn chat_menu(
     let hide_state = context.state.clone();
     let hide_id = target.id.clone();
     let notes = is_notes_chat(&target.id);
+    let can_call_person = !notes && {
+        let state = context.state.read(cx);
+        state
+            .sidebar
+            .chats
+            .iter()
+            .find(|chat| chat.id == target.id)
+            .is_some_and(|chat| {
+                !chat.kind.eq_ignore_ascii_case("meeting")
+                    && crate::data::is_one_on_one(chat)
+                    && (crate::call::is_echo_chat(chat)
+                        || crate::call::plan_for_chat(chat, state.directory.me.as_ref()).is_some())
+            })
+    };
+    if can_call_person {
+        let call_state = context.state.clone();
+        let call_id = target.id.clone();
+        popup = popup
+            .item(
+                PopupMenuItem::new("Call")
+                    .icon(menu_icon(IconName::Phone))
+                    .on_click(move |_, _, cx| {
+                        call_state.update(cx, |state, cx| {
+                            state.start_chat_call(&call_id, cx);
+                        });
+                    }),
+            )
+            .separator();
+    }
     popup = popup.item(
         PopupMenuItem::new(if unread {
             tr("chat_menu.mark_read")

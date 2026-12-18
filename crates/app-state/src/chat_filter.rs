@@ -41,6 +41,7 @@ const MEETING_KIND: &str = "meeting";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChatFilterPill {
     Unread,
+    Channels,
     Mentions,
     Chats,
     Direct,
@@ -51,8 +52,9 @@ pub enum ChatFilterPill {
 }
 
 impl ChatFilterPill {
-    pub const PRIMARY: [ChatFilterPill; 5] = [
+    pub const PRIMARY: [ChatFilterPill; 6] = [
         ChatFilterPill::Unread,
+        ChatFilterPill::Channels,
         ChatFilterPill::Direct,
         ChatFilterPill::Groups,
         ChatFilterPill::Meetings,
@@ -67,6 +69,7 @@ impl ChatFilterPill {
     pub fn label(self) -> String {
         match self {
             ChatFilterPill::Unread => app_base::ui_locale::tr("sidebar.pill.unread"),
+            ChatFilterPill::Channels => "Channels".to_owned(),
             ChatFilterPill::Mentions => app_base::ui_locale::tr("sidebar.pill.mentions"),
             ChatFilterPill::Chats => app_base::ui_locale::tr("sidebar.pill.chats"),
             ChatFilterPill::Direct => "DMs".to_owned(),
@@ -80,7 +83,8 @@ impl ChatFilterPill {
     fn is_category(self) -> bool {
         matches!(
             self,
-            ChatFilterPill::Chats
+            ChatFilterPill::Channels
+                | ChatFilterPill::Chats
                 | ChatFilterPill::Direct
                 | ChatFilterPill::Groups
                 | ChatFilterPill::Meetings
@@ -91,15 +95,13 @@ impl ChatFilterPill {
         match self {
             ChatFilterPill::Mentions => &[ChatFilterPill::Muted],
             ChatFilterPill::Muted => &[ChatFilterPill::Mentions],
-            ChatFilterPill::Chats | ChatFilterPill::Direct | ChatFilterPill::Groups => {
-                &[ChatFilterPill::Meetings]
-            }
-            ChatFilterPill::Meetings => &[
-                ChatFilterPill::Chats,
-                ChatFilterPill::Direct,
-                ChatFilterPill::Groups,
-            ],
-            ChatFilterPill::Unread | ChatFilterPill::Done => &[],
+            ChatFilterPill::Chats => &[ChatFilterPill::Meetings],
+            ChatFilterPill::Meetings => &[ChatFilterPill::Chats],
+            ChatFilterPill::Unread
+            | ChatFilterPill::Channels
+            | ChatFilterPill::Direct
+            | ChatFilterPill::Groups
+            | ChatFilterPill::Done => &[],
         }
     }
 
@@ -107,6 +109,7 @@ impl ChatFilterPill {
         let meeting = chat.kind.eq_ignore_ascii_case(MEETING_KIND);
         match self {
             ChatFilterPill::Unread => chat.unread,
+            ChatFilterPill::Channels => false,
             ChatFilterPill::Mentions => mentioned.contains(&chat.id),
             ChatFilterPill::Chats => !meeting,
             ChatFilterPill::Direct => !meeting && crate::data::is_one_on_one(chat),
