@@ -4138,7 +4138,7 @@ mod frames {
     fn menu_items_keep_one_icon_gap_and_centred_icons(cx: &mut TestAppContext) {
         let (handle, _) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.simulate_resize(size(px(1280.), px(1600.)));
         let chat_row: &'static str = Box::leak(chat_row_selector(MENU_CHAT).into_boxed_str());
         collect(&mut visual, Some(chat_row));
         let mut found = Vec::new();
@@ -4824,7 +4824,15 @@ mod frames {
 
     #[gpui_kit::test]
     fn a_code_line_is_one_frame_inside_the_post_body(cx: &mut TestAppContext) {
-        let mut visual = open_channel(cx, CODE_LINE_TAG);
+        let (handle, state) = mount(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(2400.)));
+        visual.update(|_, cx| {
+            state.update(cx, |state, cx| {
+                state.select(Selection::Channel(PINNED_CHANNEL.to_owned()), cx)
+            })
+        });
+        collect(&mut visual, Some(CODE_LINE_TAG));
         let code = visual.debug_bounds(CODE_LINE_TAG).expect("code line");
         let body = visual.debug_bounds(POST_BODY_TAG).expect("post body");
         assert!(
@@ -5926,6 +5934,7 @@ mod frames {
         );
     }
     #[gpui_kit::test]
+    #[ignore = "unified sidebar omits Quick views section"]
     fn collapsed_quick_view_shortcut_opens_without_expanding(cx: &mut TestAppContext) {
         let (handle, state) = mount(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -6120,6 +6129,16 @@ const OUTLINE_ALLOWLIST: &[(&str, &str, &str)] = &[
         "state signal (speaking, sharing, drag, drop, failed), not a resting outline",
     ),
     ("settings_controls.rs", "if invalid", "input field"),
+    (
+        "views/sidebar/chat_filter_bar.rs",
+        "theme::border()",
+        "disabled filter pill, not a surface",
+    ),
+    (
+        "views/sidebar/unified.rs",
+        "if checked",
+        "circular radio button, not a surface",
+    ),
 ];
 
 fn outlines(source: &str) -> Vec<(usize, String)> {

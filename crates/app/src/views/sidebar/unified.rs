@@ -1018,19 +1018,19 @@ impl SidebarView {
                                                 .justify_center()
                                                 .rounded_full()
                                                 .border_1()
+                                                .border_color(if checked {
+                                                    theme::accent()
+                                                } else {
+                                                    theme::text_muted()
+                                                })
                                                 .cursor_pointer()
                                                 .when(checked, |el| {
-                                                    el.border_color(theme::accent())
-                                                        .bg(theme::accent())
-                                                        .child(
-                                                            div()
-                                                                .size(px(6.))
-                                                                .rounded_full()
-                                                                .bg(theme::on_accent()),
-                                                        )
-                                                })
-                                                .when(!checked, |el| {
-                                                    el.border_color(theme::text_muted())
+                                                    el.bg(theme::accent()).child(
+                                                        div()
+                                                            .size(px(6.))
+                                                            .rounded_full()
+                                                            .bg(theme::on_accent()),
+                                                    )
                                                 })
                                                 .on_click(move |_, _, cx| {
                                                     cx.stop_propagation();
