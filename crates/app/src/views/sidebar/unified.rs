@@ -416,12 +416,19 @@ impl SidebarView {
     pub(super) fn unified_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let show_done = self.chat_filter.has(ChatFilterPill::Done);
         let only_unread = self.chat_filter.has(ChatFilterPill::Unread);
+        let only_channels = self.chat_filter.has(ChatFilterPill::Channels);
         let only_direct = self.chat_filter.has(ChatFilterPill::Direct);
         let only_groups = self.chat_filter.has(ChatFilterPill::Groups);
         let only_meetings = self.chat_filter.has(ChatFilterPill::Meetings);
+        let has_type_filter = only_channels || only_direct || only_groups || only_meetings;
+        let show_channels_section = !show_done && (!has_type_filter || only_channels);
+        let show_dms_bucket = !show_done && (!has_type_filter || only_direct);
+        let show_groups_bucket = !show_done && (!has_type_filter || only_groups);
+        let show_dm_section = show_done || show_dms_bucket || show_groups_bucket;
+        let show_meetings_section = !show_done && (!has_type_filter || only_meetings);
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
-        let any_unread_filter = only_unread || self.channel_filter.unread_only;
+        let any_unread_filter = only_unread;
 
         let (
             selected,
@@ -456,11 +463,12 @@ impl SidebarView {
                 &state.sidebar.teams,
                 &pinned_set,
                 query,
-                any_unread_filter,
+                false,
             );
-            let channels_unread_only = self.channel_filter.unread_only;
+            let channels_unread_only = only_unread;
             let mut teams: Vec<UnifiedTeam> = Vec::new();
             let mut hidden_teams: Vec<UnifiedTeam> = Vec::new();
+            if show_channels_section {
             for entry in &state.sidebar.teams {
                 let mut all_channels = Vec::new();
                 collect_team_channels(
@@ -506,6 +514,7 @@ impl SidebarView {
             }
             teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
             hidden_teams.sort_by(|a, b| a.team_name.to_lowercase().cmp(&b.team_name.to_lowercase()));
+            }
 
             let mut dms: Vec<ChatRecord> = Vec::new();
             let mut groups: Vec<ChatRecord> = Vec::new();
@@ -532,20 +541,17 @@ impl SidebarView {
                 }
                 let is_meeting = chat.kind.eq_ignore_ascii_case("meeting");
                 if is_meeting {
-                    if !only_direct && !only_groups {
+                    if show_meetings_section {
                         meetings.push(chat.clone());
                     }
                     continue;
                 }
-                if only_meetings {
-                    continue;
-                }
                 let direct = is_one_on_one(chat);
                 if direct {
-                    if only_direct || !only_groups {
+                    if show_dms_bucket {
                         dms.push(chat.clone());
                     }
-                } else if only_groups || !only_direct {
+                } else if show_groups_bucket {
                     groups.push(chat.clone());
                 }
             }
@@ -627,11 +633,7 @@ impl SidebarView {
                     ));
                     if recent_expanded {
                         if recent_items.is_empty() {
-                            list = list.child(empty_hint(if any_unread_filter {
-                                "No recent unread conversations"
-                            } else {
-                                "No recent conversations"
-                            }));
+                            list = list.child(empty_hint("No recent conversations"));
                         } else {
                             for item in &recent_items {
                                 match &item.entry {
@@ -664,6 +666,9 @@ impl SidebarView {
                     }
                 }
                 InboxSection::TeamsChannels => {
+                    if !show_channels_section {
+                        continue;
+                    }
                     list = list.child(self.inbox_section_heading(
                         InboxSection::TeamsChannels,
                         !rendered_any,
@@ -671,81 +676,6 @@ impl SidebarView {
                     ));
                     rendered_any = true;
                     let total_channels: usize = teams.iter().map(|t| t.channels.len()).sum();
-                    let channels_unread_only = self.channel_filter.unread_only;
-
-        // Select buttons (All / Unread) + breathing room below
-        let all_sidebar = sidebar_entity.clone();
-        let unread_sidebar = sidebar_entity.clone();
-        list = list.child(
-            h_flex()
-                .px(px(16.))
-                .pb(px(12.))
-                .gap(px(6.))
-                .child(
-                    div()
-                        .id("unified-channels-all")
-                        .h(px(22.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .text_size(px(11.))
-                        .cursor_pointer()
-                        .when(!channels_unread_only, |el| {
-                            el.bg(theme::accent()).text_color(theme::on_accent())
-                        })
-                        .when(channels_unread_only, |el| {
-                            el.bg(theme::surface_raised())
-                                .text_color(theme::text_soft())
-                                .hover(|el| el.bg(theme::border_strong()))
-                        })
-                        .child("All")
-                        .on_click(move |_, _, cx| {
-                            all_sidebar.update(cx, |this, cx| {
-                                if this.channel_filter.unread_only {
-                                    this.channel_filter.unread_only = false;
-                                    super::save_channel_unread_only(
-                                        &this.state.read(cx).store,
-                                        false,
-                                    );
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                )
-                .child(
-                    div()
-                        .id("unified-channels-unread")
-                        .h(px(22.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .text_size(px(11.))
-                        .cursor_pointer()
-                        .when(channels_unread_only, |el| {
-                            el.bg(theme::accent()).text_color(theme::on_accent())
-                        })
-                        .when(!channels_unread_only, |el| {
-                            el.bg(theme::surface_raised())
-                                .text_color(theme::text_soft())
-                                .hover(|el| el.bg(theme::border_strong()))
-                        })
-                        .child("Unread")
-                        .on_click(move |_, _, cx| {
-                            unread_sidebar.update(cx, |this, cx| {
-                                if !this.channel_filter.unread_only {
-                                    this.channel_filter.unread_only = true;
-                                    super::save_channel_unread_only(
-                                        &this.state.read(cx).store,
-                                        true,
-                                    );
-                                    cx.notify();
-                                }
-                            });
-                        }),
-                ),
-        );
 
         // Folded "CHANNELS" section (hierarchical: Team -> Channels, cobalt blue title)
         let channels_has_unread = teams.iter().any(|t| t.unread);
@@ -762,7 +692,7 @@ impl SidebarView {
         ));
         if channels_expanded {
             if teams.is_empty() {
-                list = list.child(empty_hint(if channels_unread_only {
+                list = list.child(empty_hint(if only_unread {
                     "No unread channels"
                 } else {
                     "No matching channels"
@@ -852,6 +782,9 @@ impl SidebarView {
 
                 }
                 InboxSection::DirectMessages => {
+                    if !show_dm_section {
+                        continue;
+                    }
                     list = list.child(self.inbox_section_heading(
                         InboxSection::DirectMessages,
                         !rendered_any,
@@ -872,9 +805,9 @@ impl SidebarView {
             ));
         } else {
             // 3. Messages & Group Messages sections (kept in their own respective buckets)
-            if !only_meetings {
-                let show_dms = only_direct || !only_groups;
-                let show_groups = only_groups || !only_direct;
+            if show_dms_bucket || show_groups_bucket {
+                let show_dms = show_dms_bucket;
+                let show_groups = show_groups_bucket;
                 let now = Utc::now();
                 for (visible, sec_key, sec_label, key_prefix, row_scope, empty_msg, bucket) in [
                     (
@@ -1106,11 +1039,7 @@ impl SidebarView {
         }
                 }
                 InboxSection::Meetings => {
-                    if !show_done
-                        && !only_direct
-                        && !only_groups
-                        && (!meetings.is_empty() || only_meetings)
-                    {
+                    if show_meetings_section && (!meetings.is_empty() || only_meetings) {
                         list = list.child(self.inbox_section_heading(
                             InboxSection::Meetings,
                             !rendered_any,

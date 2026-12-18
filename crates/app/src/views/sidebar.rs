@@ -2794,6 +2794,7 @@ fn pill_key(pill: crate::chat_filter::ChatFilterPill) -> &'static str {
     use crate::chat_filter::ChatFilterPill;
     match pill {
         ChatFilterPill::Unread => "unread",
+        ChatFilterPill::Channels => "channels",
         ChatFilterPill::Mentions => "mentions",
         ChatFilterPill::Chats => "chats",
         ChatFilterPill::Direct => "direct",
@@ -2808,6 +2809,7 @@ fn pill_from_key(key: &str) -> Option<crate::chat_filter::ChatFilterPill> {
     use crate::chat_filter::ChatFilterPill;
     match key {
         "unread" => Some(ChatFilterPill::Unread),
+        "channels" => Some(ChatFilterPill::Channels),
         "mentions" => Some(ChatFilterPill::Mentions),
         "chats" => Some(ChatFilterPill::Chats),
         "direct" => Some(ChatFilterPill::Direct),
