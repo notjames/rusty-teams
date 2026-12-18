@@ -414,8 +414,10 @@ impl SidebarView {
     }
 
     pub(super) fn unified_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.chat_filter.text.trim();
+        let searching = !query.is_empty();
         let show_done = self.chat_filter.has(ChatFilterPill::Done);
-        let only_unread = self.chat_filter.has(ChatFilterPill::Unread);
+        let only_unread = self.chat_filter.has(ChatFilterPill::Unread) && !searching;
         let only_channels = self.chat_filter.has(ChatFilterPill::Channels);
         let only_direct = self.chat_filter.has(ChatFilterPill::Direct);
         let only_groups = self.chat_filter.has(ChatFilterPill::Groups);
@@ -425,8 +427,6 @@ impl SidebarView {
         let show_groups_bucket = !show_done && only_groups;
         let show_dm_section = show_done || show_dms_bucket || show_groups_bucket;
         let show_meetings_section = !show_done && only_meetings;
-        let query = self.chat_filter.text.trim();
-        let searching = !query.is_empty();
         let any_unread_filter = only_unread;
 
         let (
