@@ -15,6 +15,7 @@ use super::super::widgets::{icon, menu_icon};
 use super::{SIDEBAR_SCROLL_DIVIDER, SidebarView, channel_menu, chat_row_selector};
 use crate::app_state::{Selection, chat_title};
 use crate::chat_filter::{ChatFilterPill, name_matches};
+use crate::chat_settings_actions::RecentSectionSettings;
 use crate::data::is_one_on_one;
 use crate::sidebar_model::{DateGroupWindow, avatar_for, channel_shown, channel_shows_unread};
 use crate::theme;
@@ -36,6 +37,90 @@ struct UnifiedChannel {
     pinned: bool,
     unread: bool,
     notifications: ChannelNotifications,
+}
+
+enum RecentEntry {
+    Chat(ChatRecord),
+    Channel {
+        team_name: String,
+        channel: UnifiedChannel,
+    },
+}
+
+struct RecentItem {
+    timestamp: chrono::DateTime<Utc>,
+    entry: RecentEntry,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_recent_items(
+    settings: RecentSectionSettings,
+    now: chrono::DateTime<Utc>,
+    chats: &[ChatRecord],
+    teams: &[SidebarTeam],
+    pinned_set: &HashSet<&str>,
+    query: &str,
+    only_unread: bool,
+) -> Vec<RecentItem> {
+    if !settings.enabled {
+        return Vec::new();
+    }
+    let cutoff = now - Duration::days(i64::from(RecentSectionSettings::clamped_days(settings.days)));
+    let searching = !query.is_empty();
+    let mut items = Vec::new();
+
+    for chat in chats {
+        let Some(ts) = chat.last_message_at else {
+            continue;
+        };
+        if ts < cutoff {
+            continue;
+        }
+        if only_unread && !chat.unread {
+            continue;
+        }
+        if searching && !name_matches(query, &chat_title(chat)) {
+            continue;
+        }
+        let included = if chat.kind.eq_ignore_ascii_case("meeting") {
+            settings.include_meetings
+        } else if is_one_on_one(chat) {
+            settings.include_dms
+        } else {
+            settings.include_groups
+        };
+        if included {
+            items.push(RecentItem {
+                timestamp: ts,
+                entry: RecentEntry::Chat(chat.clone()),
+            });
+        }
+    }
+
+    if settings.include_channels {
+        for entry in teams {
+            let mut channels = Vec::new();
+            collect_team_channels(entry, pinned_set, query, only_unread, &mut channels);
+            for ch in channels {
+                let Some(ts) = ch.channel.last_message_at else {
+                    continue;
+                };
+                if ts < cutoff {
+                    continue;
+                }
+                items.push(RecentItem {
+                    timestamp: ts,
+                    entry: RecentEntry::Channel {
+                        team_name: entry.team.name.clone(),
+                        channel: ch,
+                    },
+                });
+            }
+        }
+    }
+
+    items.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    items
 }
 
 impl SidebarView {
@@ -98,14 +183,27 @@ impl SidebarView {
         let only_meetings = self.chat_filter.has(ChatFilterPill::Meetings);
         let query = self.chat_filter.text.trim();
         let searching = !query.is_empty();
+        let any_unread_filter = only_unread || self.channel_filter.unread_only;
 
-        let (selected, menu_context, teams, hidden_teams, dms, groups, meetings, done_list) = {
+        let (
+            selected,
+            menu_context,
+            recent_settings,
+            recent_items,
+            teams,
+            hidden_teams,
+            dms,
+            groups,
+            meetings,
+            done_list,
+        ) = {
             let state = self.state.read(cx);
             let selected = state
                 .selection
                 .clone()
                 .filter(|_| !state.new_chat && state.quick_view.is_none());
             let menu_context = MenuContext::new(&self.state, cx);
+            let recent_settings = state.recent_settings;
 
             let pinned_set: HashSet<&str> = state
                 .directory
@@ -113,6 +211,15 @@ impl SidebarView {
                 .iter()
                 .map(String::as_str)
                 .collect();
+            let recent_items = collect_recent_items(
+                recent_settings,
+                Utc::now(),
+                &state.sidebar.chats,
+                &state.sidebar.teams,
+                &pinned_set,
+                query,
+                any_unread_filter,
+            );
             let channels_unread_only = self.channel_filter.unread_only;
             let mut teams: Vec<UnifiedTeam> = Vec::new();
             let mut hidden_teams: Vec<UnifiedTeam> = Vec::new();
@@ -224,6 +331,8 @@ impl SidebarView {
             (
                 selected,
                 menu_context,
+                recent_settings,
+                recent_items,
                 teams,
                 hidden_teams,
                 dms,
@@ -236,6 +345,7 @@ impl SidebarView {
         let sidebar_entity = cx.entity().clone();
         let mut list = v_flex().w_full().py(px(4.)).gap(px(1.));
         let nothing_matches = self.chat_filter.is_active()
+            && recent_items.is_empty()
             && teams.is_empty()
             && hidden_teams.is_empty()
             && dms.is_empty()
@@ -251,6 +361,73 @@ impl SidebarView {
 
         // Thick cobalt blue separator line below the top filter box
         list = list.child(div().w_full().h(px(2.)).bg(cobalt));
+
+        // Optional "Recent" section at the top of the Inbox pane (pointers only)
+        if recent_settings.enabled {
+            let recent_expanded = searching
+                || (any_unread_filter
+                    && recent_items.iter().any(|item| match &item.entry {
+                        RecentEntry::Chat(chat) => chat.unread,
+                        RecentEntry::Channel { channel, .. } => channel.unread,
+                    }))
+                || !self.collapsed_unified.contains("recent");
+            list = list.child(
+                div()
+                    .mt(px(14.))
+                    .px(px(16.))
+                    .pb(px(4.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rust)
+                    .child("Recent"),
+            );
+            list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
+            list = list.child(self.unified_section_header_colored(
+                "recent",
+                "RECENT",
+                recent_items.len(),
+                recent_expanded,
+                Some(cobalt.into()),
+                cx,
+            ));
+            if recent_expanded {
+                if recent_items.is_empty() {
+                    list = list.child(empty_hint(if any_unread_filter {
+                        "No recent unread conversations"
+                    } else {
+                        "No recent conversations"
+                    }));
+                } else {
+                    for item in &recent_items {
+                        match &item.entry {
+                            RecentEntry::Chat(chat) => {
+                                let is_sel = selected == Some(Selection::Chat(chat.id.clone()));
+                                list = list.child(self.unified_chat_row(
+                                    chat,
+                                    &self.state.read(cx).directory,
+                                    &menu_context,
+                                    is_sel,
+                                    &sidebar_entity,
+                                    "recent",
+                                ));
+                            }
+                            RecentEntry::Channel { team_name, channel } => {
+                                let is_sel =
+                                    selected == Some(Selection::Channel(channel.channel.id.clone()));
+                                list = list.child(self.unified_channel_row(
+                                    channel,
+                                    is_sel,
+                                    &sidebar_entity,
+                                    "recent",
+                                    Some(team_name.as_str()),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            list = list.child(div().mt(px(14.)).w_full().h(px(2.)).bg(cobalt));
+        }
 
         // Static "Teams Channels" heading (rust color) + rust underline
         let total_channels: usize = teams.iter().map(|t| t.channels.len()).sum();
@@ -342,15 +519,19 @@ impl SidebarView {
         );
 
         // Folded "CHANNELS" section (hierarchical: Team -> Channels, cobalt blue title)
+        let channels_has_unread = teams.iter().any(|t| t.unread);
+        let channels_expanded = searching
+            || (any_unread_filter && channels_has_unread)
+            || !self.collapsed_unified.contains("channels");
         list = list.child(self.unified_section_header_colored(
             "channels",
             "CHANNELS",
             total_channels,
-            !self.collapsed_unified.contains("channels"),
+            channels_expanded,
             Some(cobalt.into()),
             cx,
         ));
-        if !self.collapsed_unified.contains("channels") {
+        if channels_expanded {
             if teams.is_empty() {
                 list = list.child(empty_hint(if channels_unread_only {
                     "No unread channels"
@@ -359,7 +540,9 @@ impl SidebarView {
                 }));
             } else {
                 for team in &teams {
-                    let expanded = searching || !self.collapsed_teams.contains(&team.team_id);
+                    let expanded = searching
+                        || (any_unread_filter && team.unread)
+                        || !self.collapsed_teams.contains(&team.team_id);
                     list = list.child(self.unified_team_header(
                         team,
                         expanded,
@@ -378,6 +561,7 @@ impl SidebarView {
                             is_sel,
                             &sidebar_entity,
                             "chan",
+                            None,
                         ));
                     }
                 }
@@ -387,7 +571,10 @@ impl SidebarView {
         // Hidden channels section (separated by a line, like Archive)
         let total_hidden_channels: usize = hidden_teams.iter().map(|t| t.channels.len()).sum();
         if total_hidden_channels > 0 {
-            let hidden_expanded = searching || !self.collapsed_unified.contains("hidden-channels");
+            let hidden_has_unread = hidden_teams.iter().any(|t| t.unread);
+            let hidden_expanded = searching
+                || (any_unread_filter && hidden_has_unread)
+                || !self.collapsed_unified.contains("hidden-channels");
             list = list.child(
                 v_flex()
                     .w_full()
@@ -400,12 +587,15 @@ impl SidebarView {
                         "HIDDEN",
                         total_hidden_channels,
                         hidden_expanded,
+                        hidden_has_unread,
                         cx,
                     )),
             );
             if hidden_expanded {
                 for team in &hidden_teams {
-                    let expanded = searching || !self.collapsed_teams.contains(&team.team_id);
+                    let expanded = searching
+                        || (any_unread_filter && team.unread)
+                        || !self.collapsed_teams.contains(&team.team_id);
                     list = list.child(self.unified_team_header(
                         team,
                         expanded,
@@ -424,6 +614,7 @@ impl SidebarView {
                             is_sel,
                             &sidebar_entity,
                             "hid",
+                            None,
                         ));
                     }
                 }
@@ -701,8 +892,10 @@ impl SidebarView {
                 );
                 list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
 
-                let expanded =
-                    only_meetings || searching || !self.collapsed_unified.contains("meetings");
+                let expanded = only_meetings
+                    || searching
+                    || (any_unread_filter && meetings.iter().any(|c| c.unread))
+                    || !self.collapsed_unified.contains("meetings");
                 let now = Utc::now();
                 let mtg_years = if self.date_group_window != DateGroupWindow::Off {
                     group_chats_by_year_month(&meetings, now, self.date_group_window)
@@ -1102,14 +1295,17 @@ impl SidebarView {
             }
             // 5. ARCHIVE section under a divider line (collapsed by default, date-folded)
             if !done_list.is_empty() {
-                let archive_expanded = searching || !self.collapsed_unified.contains("archive");
+                let archive_has_unread = done_list.iter().any(|c| c.unread);
+                let archive_expanded = searching
+                    || (any_unread_filter && archive_has_unread)
+                    || !self.collapsed_unified.contains("archive");
                 list = list.child(self.unified_archive_section(
                     &done_list,
                     &selected,
                     &menu_context,
                     &sidebar_entity,
                     archive_expanded,
-                    searching || only_unread,
+                    searching || (any_unread_filter && archive_has_unread),
                     true,
                     cx,
                 ));
@@ -1147,11 +1343,13 @@ impl SidebarView {
                 .border_t_1()
                 .border_color(theme::border());
         }
+        let has_unread = archived.iter().any(|c| c.unread);
         section = section.child(self.unified_subdued_section_header(
             "archive",
             "ARCHIVE",
             archived.len(),
             expanded,
+            has_unread,
             cx,
         ));
         if expanded {
@@ -1432,6 +1630,7 @@ impl SidebarView {
         label: &'static str,
         count: usize,
         expanded: bool,
+        has_unread: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let chevron = if expanded {
@@ -1439,7 +1638,11 @@ impl SidebarView {
         } else {
             IconName::ChevronRight
         };
-        let subdued: Hsla = rgb(0x4b5563).into();
+        let subdued: Hsla = if has_unread {
+            theme::accent_text()
+        } else {
+            rgb(0x4b5563).into()
+        };
         h_flex()
             .id(SharedString::from(format!("unified-sec-{key}")))
             .h(px(SECTION_HEADER_HEIGHT - 2.))
@@ -1453,7 +1656,11 @@ impl SidebarView {
             .child(
                 div()
                     .text_size(px(10.))
-                    .font_weight(FontWeight::MEDIUM)
+                    .font_weight(if has_unread {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
                     .text_color(subdued)
                     .child(label),
             )
@@ -1465,6 +1672,7 @@ impl SidebarView {
                         .child(count.to_string()),
                 )
             })
+            .when(has_unread, |row| row.child(unread_dot()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_unified_section(key, cx);
             }))
@@ -1563,6 +1771,7 @@ impl SidebarView {
         selected: bool,
         sidebar: &Entity<Self>,
         scope: &str,
+        team_label: Option<&str>,
     ) -> AnyElement {
         let state = self.state.clone();
         let menu_state = self.state.clone();
@@ -1573,6 +1782,7 @@ impl SidebarView {
         let hide_sidebar = sidebar.clone();
         let notifications = item.notifications.clone();
         let selection = Selection::Channel(channel_id);
+        let highlight_unread = item.unread && is_hidden;
         let text_color = if selected || item.unread {
             theme::text()
         } else {
@@ -1583,6 +1793,11 @@ impl SidebarView {
         } else {
             FontWeight::NORMAL
         };
+        let left_pad = if team_label.is_some() { 8. } else { 22. };
+        let display_name = match team_label {
+            Some(team) => format!("{} · {team}", item.channel.name),
+            None => item.channel.name.clone(),
+        };
 
         h_flex()
             .id(SharedString::from(format!(
@@ -1592,14 +1807,18 @@ impl SidebarView {
             .h(px(COMPACT_ROW_HEIGHT))
             .flex_none()
             .mx(px(8.))
-            .pl(px(22.))
+            .pl(px(left_pad))
             .pr(px(8.))
             .gap(px(6.))
             .items_center()
             .rounded(px(6.))
             .cursor_pointer()
             .when(selected, |row| row.bg(theme::surface_raised()))
-            .when(!selected, |row| {
+            .when(!selected && highlight_unread, |row| {
+                row.bg(theme::accent().opacity(0.14))
+                    .hover(|row| row.bg(theme::accent().opacity(0.22)))
+            })
+            .when(!selected && !highlight_unread, |row| {
                 row.hover(|row| row.bg(theme::popup_hover()))
             })
             .child(
@@ -1623,7 +1842,7 @@ impl SidebarView {
                     .text_size(px(13.))
                     .font_weight(weight)
                     .text_color(text_color)
-                    .child(item.channel.name.clone()),
+                    .child(display_name),
             )
             .when(item.unread, |row| row.child(unread_dot()))
             .on_click(move |_, _, cx| {
@@ -1726,10 +1945,10 @@ impl SidebarView {
         let done_chat_id = chat.id.clone();
         let is_done = self.done_chats.contains(&done_chat_id);
 
-        let row_tag = chat_row_selector(&chat.id);
-        h_flex()
+        let row_tag = (scope != "recent").then(|| chat_row_selector(&chat.id));
+        let highlight_unread = unread && is_done;
+        let mut row = h_flex()
             .id(SharedString::from(format!("unified-{scope}-chat-{}", chat.id)))
-            .debug_selector(move || row_tag.clone().into())
             .h(px(COMPACT_ROW_HEIGHT))
             .flex_none()
             .mx(px(8.))
@@ -1739,9 +1958,17 @@ impl SidebarView {
             .rounded(px(6.))
             .cursor_pointer()
             .when(selected, |row| row.bg(theme::surface_raised()))
-            .when(!selected, |row| {
-                row.hover(|row| row.bg(theme::popup_hover()))
+            .when(!selected && highlight_unread, |row| {
+                row.bg(theme::accent().opacity(0.14))
+                    .hover(|row| row.bg(theme::accent().opacity(0.22)))
             })
+            .when(!selected && !highlight_unread, |row| {
+                row.hover(|row| row.bg(theme::popup_hover()))
+            });
+        if let Some(row_tag) = row_tag {
+            row = row.debug_selector(move || row_tag.clone().into());
+        }
+        row
             .child(avatar)
             .child(
                 div()
@@ -2058,4 +2285,143 @@ fn empty_hint(text: &'static str) -> AnyElement {
         .text_color(theme::text_faint())
         .child(text)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use chrono::{Duration, Utc};
+    use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord, TeamRights};
+
+    use super::{RecentEntry, RecentItem, collect_recent_items};
+    use crate::chat_settings_actions::RecentSectionSettings;
+
+    fn test_chat(id: &str, kind: &str, ts: chrono::DateTime<Utc>, unread: bool) -> ChatRecord {
+        ChatRecord {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            title: id.to_owned(),
+            member_summary: String::new(),
+            last_message_at: Some(ts),
+            preview_at: None,
+            last_read_at: None,
+            unread,
+            muted: false,
+            members: Vec::new(),
+            last_message_preview: None,
+            last_message_sender_id: None,
+            last_message_sender_name: None,
+            last_message_deleted: false,
+            last_event_system: false,
+            keeps_stored_preview: false,
+            without_last_message: false,
+            picture_url: None,
+            picture_known: false,
+        }
+    }
+
+    fn test_team(team_id: &str, channel_id: &str, ts: chrono::DateTime<Utc>, unread: bool) -> SidebarTeam {
+        SidebarTeam {
+            team: TeamRecord {
+                id: team_id.to_owned(),
+                name: "Platform".to_owned(),
+            },
+            channels: vec![ChannelRecord {
+                id: channel_id.to_owned(),
+                team_id: team_id.to_owned(),
+                name: "General".to_owned(),
+                membership_type: None,
+                last_message_at: Some(ts),
+                unread,
+            }],
+            hidden: false,
+            rights: TeamRights::default(),
+            hidden_channel_ids: Vec::new(),
+            notifications: HashMap::new(),
+            mentions: HashMap::new(),
+        }
+    }
+
+    fn item_id(item: &RecentItem) -> &str {
+        match &item.entry {
+            RecentEntry::Chat(chat) => &chat.id,
+            RecentEntry::Channel { channel, .. } => &channel.channel.id,
+        }
+    }
+
+    #[test]
+    fn recent_items_respect_retention_window_and_sort_newest_first() {
+        let now = Utc::now();
+        let chats = vec![
+            test_chat("dm-recent", "oneOnOne", now - Duration::hours(2), false),
+            test_chat("dm-expired", "oneOnOne", now - Duration::days(4), true),
+            test_chat("grp-recent", "group", now - Duration::hours(1), true),
+            test_chat("mtg-recent", "meeting", now - Duration::days(2), false),
+        ];
+        let teams = vec![test_team("t1", "ch-recent", now - Duration::minutes(30), true)];
+        let pinned = HashSet::new();
+
+        let items = collect_recent_items(
+            RecentSectionSettings::default(),
+            now,
+            &chats,
+            &teams,
+            &pinned,
+            "",
+            false,
+        );
+        let ids: Vec<&str> = items.iter().map(item_id).collect();
+        assert_eq!(ids, vec!["ch-recent", "grp-recent", "dm-recent", "mtg-recent"]);
+
+        let unread_only = collect_recent_items(
+            RecentSectionSettings::default(),
+            now,
+            &chats,
+            &teams,
+            &pinned,
+            "",
+            true,
+        );
+        let unread_ids: Vec<&str> = unread_only.iter().map(item_id).collect();
+        assert_eq!(unread_ids, vec!["ch-recent", "grp-recent"]);
+    }
+
+    #[test]
+    fn recent_items_respect_enabled_and_type_toggles() {
+        let now = Utc::now();
+        let chats = vec![
+            test_chat("dm", "oneOnOne", now - Duration::hours(1), false),
+            test_chat("grp", "group", now - Duration::hours(2), false),
+            test_chat("mtg", "meeting", now - Duration::hours(3), false),
+        ];
+        let teams = vec![test_team("t1", "ch", now - Duration::hours(4), false)];
+        let pinned = HashSet::new();
+
+        let disabled = RecentSectionSettings {
+            enabled: false,
+            ..RecentSectionSettings::default()
+        };
+        assert!(collect_recent_items(disabled, now, &chats, &teams, &pinned, "", false).is_empty());
+
+        let only_dm_and_chan = RecentSectionSettings {
+            enabled: true,
+            days: 7,
+            include_dms: true,
+            include_groups: false,
+            include_meetings: false,
+            include_channels: true,
+        };
+        let filtered = collect_recent_items(
+            only_dm_and_chan,
+            now,
+            &chats,
+            &teams,
+            &pinned,
+            "",
+            false,
+        );
+        let ids: Vec<&str> = filtered.iter().map(item_id).collect();
+        assert_eq!(ids, vec!["dm", "ch"]);
+    }
 }
