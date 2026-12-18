@@ -856,14 +856,31 @@ pub fn quote_html(quote: &QuoteInfo) -> String {
     )
 }
 
+const DEFAULT_QUOTE_DATE_FORMAT: &str = "%d/%m/%Y";
+const DEFAULT_QUOTE_CLOCK_FORMAT: &str = "%H:%M";
+
+thread_local! {
+    static QUOTE_TIME_FORMAT: std::cell::Cell<(&'static str, &'static str)> =
+        const { std::cell::Cell::new((DEFAULT_QUOTE_DATE_FORMAT, DEFAULT_QUOTE_CLOCK_FORMAT)) };
+}
+
+/// Sets the date and clock chrono patterns used by [`quote_time`] on this thread.
+pub fn set_quote_time_format(patterns: Option<(&'static str, &'static str)>) {
+    QUOTE_TIME_FORMAT.with(|cell| {
+        cell.set(patterns.unwrap_or((DEFAULT_QUOTE_DATE_FORMAT, DEFAULT_QUOTE_CLOCK_FORMAT)));
+    });
+}
+
 pub(crate) fn quote_time(message_id: &str) -> Option<String> {
     let millis = message_id.parse::<i64>().ok()?;
     let time = chrono::DateTime::from_timestamp_millis(millis)?;
-    Some(
-        time.with_timezone(&chrono::Local)
-            .format("%d/%m/%Y %H:%M")
-            .to_string(),
-    )
+    let (date_fmt, clock_fmt) = QUOTE_TIME_FORMAT.with(std::cell::Cell::get);
+    let local = time.with_timezone(&chrono::Local);
+    Some(format!(
+        "{} {}",
+        local.format(date_fmt),
+        local.format(clock_fmt)
+    ))
 }
 
 pub fn user_mention_inputs(record: &MessageRecord) -> Vec<MentionInput> {

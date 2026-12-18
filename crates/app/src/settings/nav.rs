@@ -83,6 +83,7 @@ fn search_terms(section: SettingsSection) -> Vec<String> {
         ],
         SettingsSection::Appearance => vec![
             tr("settings.appearance.region.title"),
+            "Date format".to_owned(),
             tr("settings.appearance.clock.title"),
             tr("settings.appearance.first_day.title"),
             tr("settings.appearance.theme"),

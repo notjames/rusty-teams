@@ -56,7 +56,13 @@ mod unified;
 
 pub const SIDEBAR_SCROLL_DIVIDER: &str = "shell/islands/sidebar/divider-scroll";
 const COLLAPSED_TEAMS_META_KEY: &str = "sidebar_collapsed_teams";
-const CHAT_FILTER_PILLS_META_KEY: &str = "sidebar_chat_filter_pills";
+const CHAT_FILTER_PILLS_META_KEY: &str = "sidebar_unified_filter_pills";
+pub(super) const DEFAULT_SCOPE_PILLS: [crate::chat_filter::ChatFilterPill; 4] = [
+    crate::chat_filter::ChatFilterPill::Channels,
+    crate::chat_filter::ChatFilterPill::Direct,
+    crate::chat_filter::ChatFilterPill::Groups,
+    crate::chat_filter::ChatFilterPill::Meetings,
+];
 const CHANNEL_UNREAD_META_KEY: &str = "sidebar_channel_filter_unread";
 const ROW_HEIGHT: f32 = 54.;
 const ROW_MORE_TOP: f32 = 6.;
@@ -923,8 +929,6 @@ impl SidebarView {
                                 });
                             }),
                     )
-                    .separator()
-                    .item(new_section_item(&state, read_only))
                 }
             })
     }
@@ -2870,6 +2874,7 @@ fn save_hidden_channels(store: &Store, hidden: &HashSet<String>) {
 fn load_chat_filter(store: &Store) -> ChatFilter {
     let mut filter = ChatFilter::default();
     let Some(raw) = store.meta(CHAT_FILTER_PILLS_META_KEY).ok().flatten() else {
+        filter.pills = DEFAULT_SCOPE_PILLS.to_vec();
         return filter;
     };
     let keys: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
