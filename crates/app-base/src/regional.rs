@@ -146,6 +146,38 @@ impl Region {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DateFormatPreference {
+    /// The region's date format, or the system's when the region follows the system.
+    #[default]
+    Auto,
+    MonthDayYear,
+    DayMonthYear,
+    YearMonthDay,
+    DayMonthDot,
+}
+
+impl DateFormatPreference {
+    pub const ALL: [DateFormatPreference; 5] = [
+        DateFormatPreference::Auto,
+        DateFormatPreference::MonthDayYear,
+        DateFormatPreference::DayMonthYear,
+        DateFormatPreference::YearMonthDay,
+        DateFormatPreference::DayMonthDot,
+    ];
+
+    pub fn patterns(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            DateFormatPreference::Auto => None,
+            DateFormatPreference::MonthDayYear => Some(("%m/%d", "%m/%d/%Y")),
+            DateFormatPreference::DayMonthYear => Some(("%d/%m", "%d/%m/%Y")),
+            DateFormatPreference::YearMonthDay => Some(("%m-%d", "%Y-%m-%d")),
+            DateFormatPreference::DayMonthDot => Some(("%d.%m", "%d.%m.%Y")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ClockPreference {
     /// The region's clock, or the system's when the region follows the system.
     #[default]
@@ -167,6 +199,7 @@ impl ClockPreference {
 pub struct RegionalPrefs {
     /// `None` follows the system.
     pub region: Option<Region>,
+    pub date_format: DateFormatPreference,
     pub clock: ClockPreference,
     /// `None` follows the mailbox language as Outlook does, then the region.
     pub first_day: Option<Weekday>,
@@ -241,6 +274,9 @@ pub fn resolve(prefs: &RegionalPrefs, sources: FormatSources) -> DateStyle {
     };
     let locale = Region::of_locale(locale).map_or(locale, |region| region.format_locale());
     let mut style = format::date_style(locale);
+    if let Some((day_month, day_month_year)) = prefs.date_format.patterns() {
+        style = style.with_date_patterns(day_month, day_month_year);
+    }
     let twelve_hour = match prefs.clock {
         ClockPreference::Hours24 => Some(false),
         ClockPreference::Hours12 => Some(true),
@@ -538,6 +574,7 @@ mod tests {
         assert_eq!(load(&store), None);
         let prefs = RegionalPrefs {
             region: Some(Region::Austria),
+            date_format: DateFormatPreference::YearMonthDay,
             clock: ClockPreference::Hours24,
             first_day: Some(Weekday::Mon),
         };

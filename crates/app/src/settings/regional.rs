@@ -1,9 +1,11 @@
 //! Regional format rows: region, time format and first day of week.
 
 use app_base::format::{DateStyle, WeekdayWidth, weekday_name};
-use app_base::regional::{ClockPreference, Region, RegionalPrefs, SystemFormat};
+use app_base::regional::{
+    ClockPreference, DateFormatPreference, Region, RegionalPrefs, SystemFormat,
+};
 use app_base::ui_locale::tr_with;
-use chrono::{NaiveTime, Weekday};
+use chrono::{NaiveDate, NaiveTime, Weekday};
 use gpui_kit::*;
 
 use super::rows::{Choice, control_row, select_with_width};
@@ -19,6 +21,10 @@ pub fn rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
     let system = SystemFormat::read();
     let automatic =
         |change: fn(RegionalPrefs) -> RegionalPrefs| state.regional_style(&change(prefs), &system);
+    let auto_date = automatic(|prefs| RegionalPrefs {
+        date_format: DateFormatPreference::Auto,
+        ..prefs
+    });
     let auto_clock = automatic(|prefs| RegionalPrefs {
         clock: ClockPreference::Auto,
         ..prefs
@@ -60,6 +66,30 @@ pub fn rows(app: &Entity<AppState>, cx: &App) -> Vec<Div> {
                             region_label(region),
                             prefs.region == region,
                             RegionalPrefs { region, ..prefs },
+                        )
+                    })
+                    .collect(),
+            ),
+        ),
+        control_row(
+            "Date format",
+            "Dates in chats, calendar and notifications",
+            select_with_width(
+                "settings-date-format",
+                date_format_label(prefs.date_format, auto_date),
+                SELECT_WIDTH,
+                false,
+                DateFormatPreference::ALL
+                    .into_iter()
+                    .map(|date_format| {
+                        choice(
+                            app,
+                            date_format_label(date_format, auto_date),
+                            prefs.date_format == date_format,
+                            RegionalPrefs {
+                                date_format,
+                                ..prefs
+                            },
                         )
                     })
                     .collect(),
@@ -116,6 +146,21 @@ fn choice(app: &Entity<AppState>, label: String, checked: bool, prefs: RegionalP
         app.update(cx, |state, cx| state.set_regional_prefs(prefs, cx));
         cx.refresh_windows();
     })
+}
+
+/// Each choice names its example date: "MM/DD/YYYY (12/31/2026)".
+fn date_format_label(date_format: DateFormatPreference, automatic: DateStyle) -> String {
+    let sample = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap_or_default();
+    match date_format {
+        DateFormatPreference::Auto => {
+            let example = sample.format(automatic.day_month_year()).to_string();
+            format!("Automatic ({example})")
+        }
+        DateFormatPreference::MonthDayYear => "MM/DD/YYYY (12/31/2026)".to_owned(),
+        DateFormatPreference::DayMonthYear => "DD/MM/YYYY (31/12/2026)".to_owned(),
+        DateFormatPreference::YearMonthDay => "YYYY-MM-DD (2026-12-31)".to_owned(),
+        DateFormatPreference::DayMonthDot => "DD.MM.YYYY (31.12.2026)".to_owned(),
+    }
 }
 
 /// Each choice names its example time: "24-hour (14:30)".

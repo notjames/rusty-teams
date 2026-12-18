@@ -115,6 +115,22 @@ impl DateStyle {
         DateStyle { first_day, ..self }
     }
 
+    pub fn with_date_patterns(
+        self,
+        day_month: &'static str,
+        day_month_year: &'static str,
+    ) -> DateStyle {
+        DateStyle {
+            day_month,
+            day_month_year,
+            ..self
+        }
+    }
+
+    pub fn day_month_year(&self) -> &'static str {
+        self.day_month_year
+    }
+
     pub fn twelve_hour(&self) -> bool {
         self.clock.contains("%p") || self.clock.contains("%P")
     }
@@ -129,7 +145,7 @@ impl DateStyle {
     }
 
     fn month_first(&self) -> bool {
-        self.day_month.starts_with("%-m")
+        self.day_month.starts_with("%-m") || self.day_month.starts_with("%m")
     }
 
     fn day_number(&self) -> &'static str {
