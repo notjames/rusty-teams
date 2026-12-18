@@ -441,9 +441,6 @@ impl SidebarView {
         );
         list = list.child(div().mx(px(16.)).mb(px(8.)).h(px(1.)).bg(rust));
 
-        // Select buttons for Direct Messages + breathing room below
-        list = list.child(div().pb(px(8.)).child(self.filter_pills_bar(cx)));
-
         if show_done {
             list = list.child(self.unified_archive_section(
                 &done_list,
