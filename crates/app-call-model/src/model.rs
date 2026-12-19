@@ -268,6 +268,15 @@ pub struct CaptionLine {
     pub at: Instant,
 }
 
+/// Teams re-sends a sentence as it grows, often under a new caption id.
+/// Same speaker and the new text starts with the old text means it is the
+/// same sentence, so the overlay should replace the line instead of stacking.
+fn extends_line(last: &CaptionLine, next: &CaptionLine) -> bool {
+    last.speaker == next.speaker
+        && !last.text.trim().is_empty()
+        && next.text.trim_start().starts_with(last.text.trim_end())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileSize {
     pub width: f32,
@@ -631,7 +640,7 @@ impl CallModel {
             at,
         };
         match self.caption_lines.last_mut() {
-            Some(last) if last.id == line.id => *last = line,
+            Some(last) if last.id == line.id || extends_line(last, &line) => *last = line,
             _ => self.caption_lines.push(line),
         }
         let surplus = self.caption_lines.len().saturating_sub(CAPTION_LINES);
@@ -2524,6 +2533,39 @@ mod tests {
             text: text.into(),
             is_final,
         }
+    }
+
+    #[test]
+    fn a_sentence_re_sent_under_a_new_id_replaces_the_line_instead_of_stacking() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        model.note_caption(
+            caption("1", "Kiran", "So basically we had the fix", false),
+            start,
+        );
+        model.note_caption(
+            caption(
+                "2",
+                "Kiran",
+                "So basically we had the fix but teams did the build",
+                false,
+            ),
+            start,
+        );
+        model.note_caption(caption("3", "Bo", "Agreed", true), start);
+        let texts: Vec<&str> = model
+            .caption_lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                "So basically we had the fix but teams did the build",
+                "Agreed"
+            ]
+        );
     }
 
     #[test]
