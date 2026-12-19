@@ -1,6 +1,41 @@
 # Changelog
 
-All notable fork features and bug fixes for [notjames/rusty-teams](https://github.com/notjames/rusty-teams) are documented here.
+All notable fork features and bug fixes for [notjames/rusty-teams-nj](https://github.com/notjames/rusty-teams-nj) are documented here.
+
+## [v1.0.2-rc.1] - 2026-12-19
+
+### Features
+- **Unified Inbox.** Single sidebar combining Chats, Teams/Channels, Meetings, Group Messages, and configurable **Recent** and **Favorites** (default off) sections, plus **Hidden** and **Archive** sections with unread highlighting.
+  - Direct visibility toggle pills (DMs, Groups, Meetings, Teams, Unread) with mutually exclusive Meetings vs DMs/Groups filtering.
+  - Drag-and-drop and context-menu section reordering; Recent items grouped by conversation type in user section order.
+  - Meeting day folding and fixed-height unified inbox rows (`flex_none`).
+- **Date format customization.** Settings → Appearance → **Date format** (above Time format) formats timestamps and quoted message timestamps using the selected regional format.
+- **Right-click Call for 1:1 chats.** Added a **Call** option to the context menu of 1:1 person chats in the sidebar.
+- **Image retry & diagnostics.** Failed inline images show a failed state with click-to-retry and log failures to diagnostics.
+- **Upstream sync (through v0.11.0).** Includes upstream improvements such as Simplified Chinese localization, Linux primary selection copy/paste, wide table horizontal scrolling, calendar event body images, clearer call audio, Trouter reconnect link refresh, and dependency security updates.
+
+### Bug Fixes
+- **Meeting invites.** Allowed any participant in a live meeting (outside the lobby) to invite people, rather than restricting to organizers.
+- **Live captions.** Replaced re-sent live caption lines from the same speaker instead of stacking duplicates, and allowed turning captions off when caption lines are still arriving after a failed start.
+- **Inbox search & menu.** Bypassed the Unread filter while searching by text in Inbox, and removed the unused "New Section" entry from the Inbox hamburger menu.
+- **Thread side pane.** Drew the Thread pane list in its own view to prevent re-entrant read panics, kept thread quote-reply/edit in the side pane, and opened Teams message links in-app.
+- **US English spelling.** Updated English UI strings from `customise`/`customised` to `customize`/`customized`.
+- **Packaging & security.** Regenerated Linux hicolor icons from the Rusty Teams NJ logo, updated release/changelog links to `notjames/rusty-teams-nj`, and pulled upstream fixes for MCP token permissions and bot card token handling.
+
+## [v1.0.1] - 2026-12-16
+
+### Infrastructure
+- **Release CI hardening.** Gated release publishing on complete platform assets and added workflow automation to auto-rerun runner-starved macOS jobs.
+
+## [v1.0.0] - 2026-12-15
+
+### Features
+- **Rusty Teams NJ branding.** Replaced the app icon with the Rusty Teams NJ logo and added a cobalt NJ badge to white symbolic tray icons.
+- **Upstream sync (through v0.10.0).** Included upstream fixes for macOS launch crashes, Linux quit speed, GPU memory growth while scrolling images, keyboard shortcut search, Flatpak browser sign-in, and channel meeting thread messaging.
+
+### Bug Fixes
+- **Posts channel layout.** Kept a gap above the composer in Posts-style channels.
+- **Screen share resolution tracking.** Tracked share resolution only for published frames and fixed frame-key binding in the video pump.
 
 ## [v0.9.0-fork.2] - 2026-12-15
 

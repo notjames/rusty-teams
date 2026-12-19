@@ -5,6 +5,16 @@ use tokio::sync::Mutex;
 use super::setup::{DriveState, DriveStep};
 use super::*;
 
+pub(super) fn tell_mixer_share(s: &mut DriveState, timeline: &Timeline) {
+    tell_share_update(
+        &s.remote,
+        &s.media_links,
+        &s.local_video,
+        &mut s.media_description_request,
+        timeline,
+    );
+}
+
 pub(super) async fn offer_share_stop(s: &mut DriveState, timeline: &Timeline) {
     match offer_same_peer(
         &s.current,
@@ -103,7 +113,6 @@ pub(super) async fn on_command(
                 None,
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
@@ -163,27 +172,19 @@ pub(super) async fn on_command(
                     ),
                     true,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
             }
         }
-        Some(CallCommand::SetMicSettings(settings)) if !s.audio_disabled => {
-            let device_track_changed = s.mic_settings.ml_noise_suppression()
-                != settings.ml_noise_suppression()
-                || s.mic_settings.device_track_options() != settings.device_track_options();
+        Some(CallCommand::SetMicSettings(settings)) => {
             s.mic_settings = settings;
             if let Some(audio) = live.audio.as_ref() {
-                s.track = audio.device_track(s.mic_settings).clone();
+                audio.set_mic_settings(settings);
             }
-            if s.mic.pending() && s.software_audio.is_none() {
-                // The call below would open the microphone now; `settle_microphone` does it later
-                // with these settings.
-                if let Err(error) = swap_audio_track(&s.current.peer, &s.track) {
-                    timeline.record("microphone track not swapped", error.to_string());
-                }
-                crate::noise_stage::apply_for_outgoing(s.mic_settings, true);
+            if s.audio_disabled || (s.mic.pending() && s.software_audio.is_none()) {
+                // The call below would open the microphone now. A listen-only call never opens it,
+                // and for a pending one `settle_microphone` does it later with these settings.
                 return Ok(DriveStep::Stay);
             }
             sync_software_audio(
@@ -200,16 +201,11 @@ pub(super) async fn on_command(
                     &s.local_video,
                     live.audio.as_ref(),
                 ),
-                device_track_changed,
+                false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
-        }
-        Some(CallCommand::SetMicSettings(settings)) => {
-            s.mic_settings = settings;
-            crate::noise_stage::apply_for_outgoing(s.mic_settings, false);
         }
         Some(CallCommand::SelectOutput(choice)) => {
             if live.audio.as_ref().is_some_and(AudioSetup::uses_devices) {
@@ -528,7 +524,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -559,7 +554,6 @@ pub(super) async fn on_command(
                         ),
                         false,
                         &mut s.software_audio,
-                        s.mic_settings,
                         control,
                         timeline,
                     );
@@ -619,7 +613,6 @@ pub(super) async fn on_command(
                             ),
                             false,
                             &mut s.software_audio,
-                            s.mic_settings,
                             control,
                             timeline,
                         );
@@ -696,18 +689,7 @@ pub(super) async fn on_command(
                 match s.local_video.start_share(&source) {
                     Ok(()) => {
                         announce_share(control, &source);
-                        tell_media_descriptions(
-                            &s.remote,
-                            &s.media_links,
-                            MediaDescription::share_line(
-                                s.local_video
-                                    .share_mid()
-                                    .unwrap_or_else(|| SHARE_MID.to_owned()),
-                                true,
-                            ),
-                            &mut s.media_description_request,
-                            timeline,
-                        );
+                        tell_mixer_share(s, timeline);
                         sync_software_audio(
                             &s.factory,
                             options,
@@ -724,7 +706,6 @@ pub(super) async fn on_command(
                             ),
                             false,
                             &mut s.software_audio,
-                            s.mic_settings,
                             control,
                             timeline,
                         );
@@ -755,7 +736,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -782,7 +762,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -810,7 +789,6 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
@@ -833,23 +811,11 @@ pub(super) async fn on_command(
                     ),
                     false,
                     &mut s.software_audio,
-                    s.mic_settings,
                     control,
                     timeline,
                 );
                 clear_share(control);
-                tell_media_descriptions(
-                    &s.remote,
-                    &s.media_links,
-                    MediaDescription::share_line(
-                        s.local_video
-                            .share_mid()
-                            .unwrap_or_else(|| SHARE_MID.to_owned()),
-                        false,
-                    ),
-                    &mut s.media_description_request,
-                    timeline,
-                );
+                tell_mixer_share(s, timeline);
             }
         }
         Some(CallCommand::SetShareSound(on)) => {
@@ -870,7 +836,6 @@ pub(super) async fn on_command(
                 ),
                 false,
                 &mut s.software_audio,
-                s.mic_settings,
                 control,
                 timeline,
             );
@@ -1403,7 +1368,7 @@ pub(super) async fn on_command(
                     s.same_peer = Some(SamePeerOffer {
                         browser_offer,
                         signaled,
-                        change: Change::Hold(hold),
+                        change: if hold { Change::hold() } else { Change::Resume },
                         reply_tags,
                     });
                     s.same_peer_deadline = Some(Instant::now() + SAME_PEER_ANSWER_LIMIT);

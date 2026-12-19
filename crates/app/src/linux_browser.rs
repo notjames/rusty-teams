@@ -18,6 +18,7 @@ const POLL_STEP: Duration = Duration::from_millis(100);
 const CHECK_WAIT: Duration = Duration::from_millis(250);
 const HIDE_POLL: Duration = Duration::from_millis(500);
 const META_EMAIL: &str = "me_email";
+const META_UPN: &str = "me_upn";
 const META_USER_ID: &str = "me_user_id";
 const HIDE_STABLE_CHECKS: u32 = 4;
 /// A refusal sooner than this after a guest window signed in means the window did not help: leave instead.
@@ -86,6 +87,10 @@ fn describe_browser_error(error: &browser::BrowserError) -> String {
         BrowserError::StartTimeout { port, seconds } => tr_with(
             "errors.browser.start_timeout",
             &[("port", &number(port)), ("seconds", &number(seconds))],
+        ),
+        BrowserError::PipeTimeout { seconds } => tr_with(
+            "errors.browser.pipe_timeout",
+            &[("seconds", &number(seconds))],
         ),
         BrowserError::StopTimeout { port, seconds } => tr_with(
             "errors.browser.stop_timeout",
@@ -393,6 +398,7 @@ impl BrowserHost {
     async fn hide_after_login(self, browser: browser::Browser, headless_notify: Arc<Notify>) {
         let mut tracker = HideAfterLogin::default();
         let mut shown_host = None;
+        let mut last_poll_diag: Option<String> = None;
         loop {
             tokio::time::sleep(HIDE_POLL).await;
             if browser.is_busy() {
@@ -401,17 +407,29 @@ impl BrowserHost {
             }
             if !browser.is_visible_managed() {
                 tracker.reset();
+                last_poll_diag = None;
                 self.publish_sign_in_host(&mut shown_host, None);
                 self.set_guest_sign_in_tenant(None);
                 self.set_guest_sign_in_since(None);
                 continue;
             }
-            let status = browser.status().await.ok();
-            if let Some(status) = status.as_ref() {
+            let status_res = browser.status().await;
+            let status = match &status_res {
+                Ok(status) => Some(status),
+                Err(error) => {
+                    let diag = format!("browser_sign_in_poll: status_err={error}");
+                    if last_poll_diag.as_deref() != Some(&diag) {
+                        app_base::diagnostics::record(&diag);
+                        last_poll_diag = Some(diag);
+                    }
+                    None
+                }
+            };
+            if let Some(status) = status {
                 self.publish_sign_in_host(&mut shown_host, status.sign_in_host.clone());
             }
             let guest = self.guest_sign_in_tenant();
-            let teams_loaded = status.as_ref().is_some_and(|status| {
+            let teams_loaded = status.is_some_and(|status| {
                 status.running
                     && status.mode == browser::Mode::Visible
                     && status.login_state == browser::LoginState::NotRequired
@@ -427,10 +445,42 @@ impl BrowserHost {
             } else {
                 teams_loaded && browser.teams_sign_in_ready().await
             };
+            if let Some(status) = status {
+                let tabs_summary = status
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        format!(
+                            "{:?}:{}(login={},parked={},web={})",
+                            t.app,
+                            t.host.as_deref().unwrap_or("-"),
+                            t.login,
+                            t.parked,
+                            t.web
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let diag = format!(
+                    "browser_sign_in_poll: running={} mode={:?} login_state={:?} guest={} teams_loaded={} session_ready={} stable={} tabs=[{}]",
+                    status.running,
+                    status.mode,
+                    status.login_state,
+                    guest.is_some(),
+                    teams_loaded,
+                    session_ready,
+                    tracker.stable,
+                    tabs_summary,
+                );
+                if last_poll_diag.as_deref() != Some(&diag) {
+                    app_base::diagnostics::record(&diag);
+                    last_poll_diag = Some(diag);
+                }
+            }
             if sign_in_window_step(
                 &mut tracker,
                 &self.0.typed_email,
-                status.as_ref(),
+                status,
                 session_ready,
             ) {
                 if guest.is_some()
@@ -480,7 +530,7 @@ impl BrowserHost {
             Err(error) => {
                 log::warn!("Could not detect Chrome/Chromium on system: {error}");
                 self.publish_sign_in(BrowserSignInState::Failed(describe_browser_error(&error)));
-                return Arc::new(session::CdpTransport::new(&endpoint(candidates[0])));
+                return Arc::new(browser::PipeTransport::without_browser());
             }
         };
         let endpoint = &endpoint(browser.config().port);
@@ -652,6 +702,9 @@ fn login_hint<E>(
     typed_email: &TypedEmail,
 ) -> Option<String> {
     let known = |key: &str| meta(key).map(|value| value.filter(|value| !value.is_empty()));
+    if let Ok(Some(upn)) = known(META_UPN) {
+        return Some(upn);
+    }
     let email = known(META_EMAIL).ok()?;
     if email.is_some() {
         return email;
@@ -843,6 +896,11 @@ fn with_own_port(
     config: browser::Config,
     candidates: &[u16],
 ) -> browser::Config {
+    if !config.listens_on_port() || config.debug_port_requested() {
+        // On the debugging pipe each account's browser is reached through its own pipe: no
+        // port to share out, and none to probe. A port a developer asked for stays theirs.
+        return config;
+    }
     let launcher = browser::SystemLauncher::new(config.clone());
     let fallbacks = account.fallback_ports(browser::DEFAULT_PORT);
     let port = browser::own_port_with_fallbacks(&launcher, candidates, &fallbacks)
@@ -1074,6 +1132,25 @@ mod tests {
         assert_eq!(
             hint(&[(META_EMAIL, "grace@contoso.example")], &work).as_deref(),
             Some("grace@contoso.example")
+        );
+        assert_eq!(
+            hint(
+                &[
+                    (META_EMAIL, "grace.hopper@contoso.example"),
+                    (META_UPN, "ghopper@contoso.example"),
+                ],
+                &work
+            )
+            .as_deref(),
+            Some("ghopper@contoso.example")
+        );
+        assert_eq!(
+            hint(
+                &[(META_EMAIL, "grace.hopper@contoso.example"), (META_UPN, ""),],
+                &work
+            )
+            .as_deref(),
+            Some("grace.hopper@contoso.example")
         );
         assert_eq!(hint(&[], &typed_email(TeamsContext::Work, true)), None);
         assert_eq!(hint(&[], &typed_email(TeamsContext::Personal, false)), None);

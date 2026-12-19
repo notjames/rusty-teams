@@ -61,17 +61,12 @@ fn rail_items(
         },
         RailItem {
             tab: SidebarTab::Chats,
-            label: tr("rail.chat"),
+            label: tr("rail.inbox"),
             shortcut_label: "Show Chats",
             icon: IconName::MessageSquare,
-            badge: count_badge_for(unread_chats),
-        },
-        RailItem {
-            tab: SidebarTab::Channels,
-            label: tr("rail.teams"),
-            shortcut_label: "Show Channels",
-            icon: IconName::Users,
-            badge: if channel_dot {
+            badge: if unread_chats > 0 {
+                count_badge_for(unread_chats)
+            } else if channel_dot {
                 RailBadge::Dot
             } else {
                 RailBadge::None
@@ -111,6 +106,14 @@ fn rail_items(
         });
     }
     items
+}
+
+fn display_label(item: &RailItem) -> String {
+    match item.tab {
+        SidebarTab::Chats => tr("rail.chat_short"),
+        SidebarTab::Calendar => tr("rail.calendar_short"),
+        _ => item.label.clone(),
+    }
 }
 
 fn tooltip_text(item: &RailItem) -> SharedString {
@@ -167,7 +170,7 @@ fn item_element(item: &RailItem, active: bool) -> Stateful<Div> {
                 .line_height(px(LABEL_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
-                .child(item.label.clone()),
+                .child(display_label(item)),
         )
         .children(badge(item.badge))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
@@ -338,7 +341,7 @@ impl Render for RailView {
 mod tests {
     use app_base::ui_locale::apply_locale;
 
-    use super::{RailBadge, count_badge_for, rail_items, tooltip_text};
+    use super::{RailBadge, count_badge_for, display_label, rail_items, tooltip_text};
     use crate::i18n::tr;
     use crate::views::sidebar::SidebarTab;
 
@@ -355,11 +358,31 @@ mod tests {
             [
                 SidebarTab::Activity,
                 SidebarTab::Chats,
-                SidebarTab::Channels,
                 SidebarTab::Calendar,
                 SidebarTab::Calls
             ]
         );
+    }
+
+    #[test]
+    fn french_rail_uses_short_labels_and_preserves_full_tooltips() {
+        let _guard = crate::i18n::locale_test_lock();
+        apply_locale("fr");
+        let items = rail_items(0, 0, false, true, true, true, None);
+        let chat = items
+            .iter()
+            .find(|item| item.tab == SidebarTab::Chats)
+            .unwrap();
+        let calendar = items
+            .iter()
+            .find(|item| item.tab == SidebarTab::Calendar)
+            .unwrap();
+        assert_eq!(display_label(chat), "Tchat");
+        assert_eq!(display_label(calendar), "Agenda");
+        assert_eq!(chat.label, "Boîte de réception");
+        assert_eq!(calendar.label, "Calendrier");
+        assert!(tooltip_text(chat).starts_with("Boîte de réception"));
+        assert!(tooltip_text(calendar).starts_with("Calendrier"));
     }
 
     #[test]
@@ -381,21 +404,21 @@ mod tests {
             .map(|item| item.tab)
             .collect();
         assert!(!tabs.contains(&SidebarTab::Calendar));
-        assert_eq!(tabs.len(), 4);
+        assert_eq!(tabs.len(), 3);
     }
 
     #[test]
     fn agents_comes_last_and_only_when_actions_exist() {
         let _guard = crate::i18n::locale_test_lock();
         apply_locale("en");
-        assert_eq!(rail_items(0, 0, false, true, true, true, None).len(), 5);
+        assert_eq!(rail_items(0, 0, false, true, true, true, None).len(), 4);
         let with_agents = rail_items(0, 0, false, true, true, true, Some(2));
-        assert_eq!(with_agents.len(), 6);
-        assert_eq!(with_agents[5].tab, SidebarTab::Agents);
-        assert_eq!(with_agents[5].label, tr("rail.agents"));
-        assert_eq!(with_agents[5].badge, RailBadge::Count(2));
+        assert_eq!(with_agents.len(), 5);
+        assert_eq!(with_agents[4].tab, SidebarTab::Agents);
+        assert_eq!(with_agents[4].label, tr("rail.agents"));
+        assert_eq!(with_agents[4].badge, RailBadge::Count(2));
         assert_eq!(
-            rail_items(0, 0, false, true, true, true, Some(0))[5].badge,
+            rail_items(0, 0, false, true, true, true, Some(0))[4].badge,
             RailBadge::None
         );
     }
@@ -407,9 +430,10 @@ mod tests {
         let items = rail_items(3, 5, true, true, true, true, None);
         assert_eq!(items[0].badge, RailBadge::Count(3));
         assert_eq!(items[1].badge, RailBadge::Count(5));
-        assert_eq!(items[2].badge, RailBadge::Dot);
+        assert_eq!(items[2].badge, RailBadge::None);
         assert_eq!(items[3].badge, RailBadge::None);
-        assert_eq!(items[4].badge, RailBadge::None);
+        let dot = rail_items(0, 0, true, true, true, true, None);
+        assert_eq!(dot[1].badge, RailBadge::Dot);
         let quiet = rail_items(0, 0, false, true, true, true, None);
         assert!(quiet.iter().all(|item| item.badge == RailBadge::None));
         assert_eq!(count_badge_for(usize::MAX), RailBadge::Count(u32::MAX));

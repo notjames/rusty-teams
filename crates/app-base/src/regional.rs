@@ -146,6 +146,38 @@ impl Region {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum DateFormatPreference {
+    /// The region's date format, or the system's when the region follows the system.
+    #[default]
+    Auto,
+    MonthDayYear,
+    DayMonthYear,
+    YearMonthDay,
+    DayMonthDot,
+}
+
+impl DateFormatPreference {
+    pub const ALL: [DateFormatPreference; 5] = [
+        DateFormatPreference::Auto,
+        DateFormatPreference::MonthDayYear,
+        DateFormatPreference::DayMonthYear,
+        DateFormatPreference::YearMonthDay,
+        DateFormatPreference::DayMonthDot,
+    ];
+
+    pub fn patterns(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            DateFormatPreference::Auto => None,
+            DateFormatPreference::MonthDayYear => Some(("%m/%d", "%m/%d/%Y")),
+            DateFormatPreference::DayMonthYear => Some(("%d/%m", "%d/%m/%Y")),
+            DateFormatPreference::YearMonthDay => Some(("%m-%d", "%Y-%m-%d")),
+            DateFormatPreference::DayMonthDot => Some(("%d.%m", "%d.%m.%Y")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ClockPreference {
     /// The region's clock, or the system's when the region follows the system.
     #[default]
@@ -167,6 +199,7 @@ impl ClockPreference {
 pub struct RegionalPrefs {
     /// `None` follows the system.
     pub region: Option<Region>,
+    pub date_format: DateFormatPreference,
     pub clock: ClockPreference,
     /// `None` follows the mailbox language as Outlook does, then the region.
     pub first_day: Option<Weekday>,
@@ -241,6 +274,9 @@ pub fn resolve(prefs: &RegionalPrefs, sources: FormatSources) -> DateStyle {
     };
     let locale = Region::of_locale(locale).map_or(locale, |region| region.format_locale());
     let mut style = format::date_style(locale);
+    if let Some((day_month, day_month_year)) = prefs.date_format.patterns() {
+        style = style.with_date_patterns(day_month, day_month_year);
+    }
     let twelve_hour = match prefs.clock {
         ClockPreference::Hours24 => Some(false),
         ClockPreference::Hours12 => Some(true),
@@ -426,7 +462,7 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
-    use chrono::NaiveDate;
+    use chrono::{NaiveDate, NaiveTime};
 
     use super::*;
 
@@ -532,12 +568,36 @@ mod tests {
         assert_eq!(style(hours_12, &system("en-AU"), None).clock(), "%-I:%M %P");
     }
 
+    fn afternoon_in(prefs: RegionalPrefs, system: &SystemFormat) -> String {
+        let afternoon = NaiveTime::from_hms_opt(14, 30, 0).unwrap();
+        format::clock_label_in(Some(style(prefs, system, None)), &afternoon)
+    }
+
+    #[test]
+    fn a_korean_region_writes_the_meridiem_before_the_clock() {
+        // Windows always reports its clock, and Korean Windows defaults to 12 hours.
+        let windows = |twelve_hour| SystemFormat {
+            twelve_hour: Some(twelve_hour),
+            ..system("ko-KR")
+        };
+        let auto = RegionalPrefs::default();
+        let hours_12 = RegionalPrefs {
+            clock: ClockPreference::Hours12,
+            ..RegionalPrefs::default()
+        };
+        assert_eq!(afternoon_in(auto, &windows(true)), "오후 2:30");
+        assert_eq!(afternoon_in(auto, &windows(false)), "14:30");
+        assert_eq!(afternoon_in(hours_12, &system("ko-KR")), "오후 2:30");
+        assert_eq!(afternoon_in(hours_12, &system("de-AT")), "2:30 PM");
+    }
+
     #[test]
     fn prefs_are_none_until_saved_and_round_trip() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(load(&store), None);
         let prefs = RegionalPrefs {
             region: Some(Region::Austria),
+            date_format: DateFormatPreference::YearMonthDay,
             clock: ClockPreference::Hours24,
             first_day: Some(Weekday::Mon),
         };

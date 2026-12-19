@@ -4,14 +4,14 @@
 
 # Rusty Teams NJ
 
-**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS. Just sign in.**
+**An opinionated, native Microsoft Teams client in Rust — built to fix Teams' UX, not just wrap it.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
 
-[Features](#features) · [Changelog](CHANGELOG.md) · [Known bugs](#known-bugs) · [Install](#install) · [How it works](#how-it-works) · [Upstream roadmap](ROADMAP.md)
+[Why NJ](#why-rusty-teams-nj) · [Features](#features) · [Changelog](CHANGELOG.md) · [Known bugs](#known-bugs) · [Install](#install) · [How it works](#how-it-works)
 
 <a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
@@ -20,24 +20,47 @@
 > [!NOTE]
 > Unofficial, not affiliated with Microsoft. It uses the same web APIs as the Teams web app, which can change at any time.
 
-## This fork
+## Why Rusty Teams NJ
 
-This repository is a personal-use fork of [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams). Day-to-day use happens here so fixes are available before upstream review finishes. Each change is offered upstream as its own pull request. Upstream does accept contributions; review and merge there have been slow, so this fork keeps shipping in the meantime.
+| | Microsoft Teams | Upstream [Rusty Teams](https://github.com/danieldaeschle/rusty-teams) | **Rusty Teams NJ** |
+|---|---|---|---|
+| **Runtime** | Heavy web wrapper | Fast native Rust / GPUI | Fast native Rust / GPUI |
+| **Navigation** | Split Chat vs Teams/Channels | Mirrors Teams' split navigation | **Unified Inbox** — one sidebar with toggleable scope pills, drag-and-drop section order, Recent/Favorites, and Archive/Hidden |
+| **Channels** | Heavy framed post cards | Mirrors Teams' Posts layout | **Slack-style Threads** by default — flat feed + resizable right-hand Thread side pane (Posts mode still optional) |
+| **Triage & polish** | Rigid UI, buried controls | Faithful to Teams conventions | Custom `theme.toml`, regional Date & Time formats, shorter `@mentions`, right-click 1:1 Call, on-demand guest-org sign-in |
 
-Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that contains `-` is published as a pre-release. Download them from [Releases](https://github.com/notjames/rusty-teams/releases).
+Microsoft Teams' biggest problem isn't just resource usage — it's the UX. Upstream [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams) solves the native-client problem while staying close to Teams' familiar layout. **Rusty Teams NJ** diverges intentionally on UX: it keeps the native Rust/GPUI engine and rethinks how you navigate, read, and triage Teams every day.
 
-For the full list of fork-specific features and bug fixes, see [CHANGELOG.md](CHANGELOG.md).
+Upstream protocol fixes and improvements are pulled in as needed, while NJ ships its own releases from [Releases](https://github.com/notjames/rusty-teams-nj/releases) (tags with `-` are pre-releases). For the full history of NJ-specific changes, see [CHANGELOG.md](CHANGELOG.md).
 
-The fork merges upstream `danieldaeschle/rusty-teams` weekly, so upstream fixes and features arrive here on a regular cadence.
+## The Unified Inbox
+
+Teams splits your conversations across Chat and Teams and makes you hunt for them. Rusty Teams NJ puts them in one sidebar: direct messages, group chats, meetings, team channels, and a **Recent** section that keeps the conversations you're using at the top.
+
+<p align="center"><img src="docs/screenshots/inbox-all-sections.png" alt="Unified Inbox sidebar with Recent, Teams Channels, Direct Messages, Group Messages and Meetings in one list" width="520"><br><i>Everything in one sidebar, in demo mode.</i></p>
+
+Scope pills (DMs, Groups, Meetings, Teams, Unread) narrow the list without leaving the Inbox:
+
+<table>
+<tr>
+<td align="center"><b>Unread only</b><br><img src="docs/screenshots/inbox-unread.png" alt="Unified Inbox with the Unread scope pill on" width="260"></td>
+<td align="center"><b>Recent only</b><br><img src="docs/screenshots/inbox-recent.png" alt="Unified Inbox showing only the Recent section" width="260"></td>
+</tr>
+</table>
+
+Which sections show, how long Recent keeps a conversation, and the Threads or Posts channel layout are under **Settings > Chats and channels**:
+
+<p align="center"><img src="docs/screenshots/settings-chats-layout.png" alt="Settings, Chats and channels: Recent section toggles and Threads or Posts channel layout" width="560"></p>
 
 ## Known bugs
 
 - **Intermittent meeting screenshare failure.** Occasionally, an incoming screenshare in a meeting does not appear (or freezes mid-share) until leaving and rejoining the meeting. Under investigation.
 - **Meeting leave / `/part` state.** Occasionally, leaving a meeting or roster updates around `/part` can leave stale call/share state. Under investigation.
+- **Jumping between calls.** Joining another call while already in a meeting does not yet hold/resume the first call (in progress).
 
 ## Install
 
-Download the build for your platform from this fork's [Releases](https://github.com/notjames/rusty-teams/releases) and sign in with your work account. Upstream releases stay on [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams/releases).
+Download the build for your platform from this fork's [Releases](https://github.com/notjames/rusty-teams-nj/releases) and sign in with your work account. Upstream releases stay on [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams/releases).
 
 - Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
@@ -49,8 +72,9 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 
 **Chats and channels**
 
+- Unified Inbox with toggleable scope pills (DMs, Groups, Meetings, Teams, Unread), drag-and-drop section reordering, configurable Recent/Favorites, and Archive/Hidden sections
+- Slack-style Threads channel layout with resizable Thread side pane (default), or classic Teams-style Posts cards
 - Pin order, chat folders, hidden teams, Muted and Meeting chats sections
-- Channel posts as in Teams: one card per post, latest replies, inline reply, posts with a subject
 - Channel tabs, Shared tab, per-channel notifications
 - Read receipts, typing indicator, presence, own status and status message
 - Activity feed for messages, @mentions and reactions
@@ -66,8 +90,8 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 
 **Calls and meetings**
 
-- 1:1 and group calls, incoming call toast, missed calls in Activity
-- Join meetings from their chat: lobby, roster, speaking indicator
+- 1:1 and group calls (including right-click Call on 1:1 chats), incoming call toast, missed calls in Activity
+- Join meetings from their chat: lobby, roster, speaking indicator, participant invites
 - Video, screen sharing, background blur, live captions
 - Organizer controls: admit, mute, pin, spotlight, remove
 - Mini window while you read other chats
@@ -86,7 +110,8 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 **App**
 
 - Automatic updates on Windows, opt-in on Linux
-- Guest orgs: switch between your home and guest tenants, with unread counts
+- Guest orgs: switch between your home and guest tenants, with unread counts and on-demand sign-in
+- Custom theme file (`~/.config/rustyteams/theme.toml`), regional Date & Time format customization
 - Single instance, tray icon
 
 After each call, a pseudonymized call report is saved to the app data folder `call-reports` (newest 30). Settings > Devices turns it off.

@@ -8,6 +8,59 @@ use teams_core::{ChannelPrivacy, CoreEvent, Error, SyncConfig, SyncEngine};
 use super::common::*;
 use super::folders::FakeFolders;
 
+#[tokio::test]
+async fn channel_posts_are_published_while_the_initial_delta_is_pending() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    let gate = Arc::new(tokio::sync::Notify::new());
+    *fake.channel_delta_gate.lock().unwrap() = Some(gate.clone());
+    let mut events = engine.subscribe();
+    let fetch = engine.fetch_newer(CHANNEL);
+    tokio::pin!(fetch);
+
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(
+        events.try_recv().unwrap(),
+        CoreEvent::MessagesChanged {
+            conversation_id: CHANNEL.to_owned(),
+        }
+    );
+    assert!(!engine.open_conversation(CHANNEL).unwrap().is_empty());
+
+    gate.notify_one();
+    assert!(!fetch.await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn channel_reaction_requests_run_in_parallel_with_a_limit() {
+    let fake = Arc::new(Fake::default());
+    let engine = channel_engine(&fake).await;
+    *fake.channel_pages.lock().unwrap() = vec![vec![
+        thread(30, 30, 1),
+        thread(20, 20, 1),
+        thread(10, 10, 1),
+    ]];
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *fake.emotion_page_gate.lock().unwrap() = Some(gate.clone());
+    let fetch = engine.fetch_newer(CHANNEL);
+    tokio::pin!(fetch);
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    let reaction_calls = || {
+        fake.calls()
+            .iter()
+            .filter(|call| *call == "message_emotions")
+            .count()
+    };
+
+    assert!(std::future::Future::poll(fetch.as_mut(), &mut context).is_pending());
+    assert_eq!(reaction_calls(), 3);
+
+    gate.add_permits(4);
+    assert!(!fetch.await.unwrap().is_empty());
+    assert_eq!(reaction_calls(), 4);
+}
+
 pub(crate) fn thread(id: u32, minute: i64, reply_count: u32) -> Message {
     let mut value = json!({
         "id": format!("m{id:04}"),
@@ -62,10 +115,8 @@ async fn channel_threads_are_flattened_and_paged_by_cursor() {
     assert!(engine.load_older(CHANNEL).await.unwrap().is_empty());
     assert_eq!(engine.store().message_count(CHANNEL).unwrap(), 6);
 
-    assert!(matches!(
-        engine.send_message(CHANNEL, "x", None).await,
-        Err(Error::Unsupported(_))
-    ));
+    let sent = engine.send_message(CHANNEL, "x", None).await.unwrap();
+    assert_eq!(sent.reply_to_id, None);
 }
 
 #[tokio::test]

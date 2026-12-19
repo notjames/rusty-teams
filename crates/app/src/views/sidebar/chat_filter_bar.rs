@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
@@ -7,10 +5,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarTab, SidebarView};
-use crate::app_state::Selection;
 use crate::chat_filter::{
     ChatFilterPill, filter_clear_all, filter_clear_text, filter_close_box, filter_no_matches,
-    filter_placeholder, filter_show_box, mentioned_conversations,
+    filter_placeholder, filter_show_box,
 };
 use crate::i18n::tr_args;
 use crate::theme;
@@ -50,26 +47,12 @@ impl SidebarView {
 
     pub fn clear_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chat_filter.clear();
+        self.chat_filter.pills = super::DEFAULT_SCOPE_PILLS.to_vec();
         super::save_chat_filter_pills(&self.state.read(cx).store, &self.chat_filter.pills);
         if let Some(input) = &self.filter_input {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.notify();
-    }
-
-    pub(super) fn mentioned_chats(&self, cx: &App) -> HashSet<String> {
-        if !self.chat_filter.has(ChatFilterPill::Mentions) {
-            return HashSet::new();
-        }
-        let activity = self.activity_panel.read(cx).activity();
-        mentioned_conversations(activity.read(cx).feed().unread_entries())
-    }
-
-    pub(super) fn selected_chat_id(&self, cx: &App) -> Option<String> {
-        match &self.state.read(cx).selection {
-            Some(Selection::Chat(chat_id)) => Some(chat_id.clone()),
-            _ => None,
-        }
     }
 
     fn close_filter_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,21 +195,33 @@ impl SidebarView {
     }
 
     fn filter_pills(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let pills: Vec<AnyElement> = ChatFilterPill::PRIMARY
-            .into_iter()
-            .chain(
-                ChatFilterPill::OVERFLOW
-                    .into_iter()
-                    .filter(|pill| self.chat_filter.has(*pill)),
-            )
-            .map(|pill| self.filter_pill(pill, cx).into_any_element())
-            .collect();
-        h_flex()
+        let row1: Vec<AnyElement> = [
+            ChatFilterPill::Unread,
+            ChatFilterPill::Channels,
+            ChatFilterPill::Direct,
+        ]
+        .into_iter()
+        .map(|pill| self.filter_pill(pill, cx).into_any_element())
+        .collect();
+        let row2: Vec<AnyElement> = [
+            ChatFilterPill::Groups,
+            ChatFilterPill::Meetings,
+            ChatFilterPill::Done,
+        ]
+        .into_iter()
+        .chain(
+            ChatFilterPill::OVERFLOW
+                .into_iter()
+                .filter(|pill| self.chat_filter.has(*pill)),
+        )
+        .map(|pill| self.filter_pill(pill, cx).into_any_element())
+        .collect();
+        v_flex()
             .debug_selector(|| FILTER_PILLS_TAG.into())
             .px(px(SIDE_INSET))
-            .flex_wrap()
             .gap(px(6.))
-            .children(pills)
+            .child(h_flex().flex_wrap().gap(px(6.)).children(row1))
+            .child(h_flex().flex_wrap().gap(px(6.)).children(row2))
     }
 
     fn filter_pill(&self, pill: ChatFilterPill, cx: &mut Context<Self>) -> impl IntoElement {
@@ -247,8 +242,12 @@ impl SidebarView {
                 chip.bg(theme::accent()).text_color(theme::on_accent())
             })
             .when(!selected && disabled, |chip| {
-                chip.bg(theme::surface_raised())
+                chip.opacity(0.35)
+                    .border_1()
+                    .border_color(theme::border())
                     .text_color(theme::text_faint())
+                    .line_through()
+                    .cursor_not_allowed()
             })
             .when(!selected && !disabled, |chip| {
                 chip.bg(theme::surface_raised())

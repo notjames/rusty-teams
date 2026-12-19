@@ -268,6 +268,15 @@ pub struct CaptionLine {
     pub at: Instant,
 }
 
+/// Teams re-sends a sentence as it grows, often under a new caption id.
+/// Same speaker and the new text starts with the old text means it is the
+/// same sentence, so the overlay should replace the line instead of stacking.
+fn extends_line(last: &CaptionLine, next: &CaptionLine) -> bool {
+    last.speaker == next.speaker
+        && !last.text.trim().is_empty()
+        && next.text.trim_start().starts_with(last.text.trim_end())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TileSize {
     pub width: f32,
@@ -631,7 +640,7 @@ impl CallModel {
             at,
         };
         match self.caption_lines.last_mut() {
-            Some(last) if last.id == line.id => *last = line,
+            Some(last) if last.id == line.id || extends_line(last, &line) => *last = line,
             _ => self.caption_lines.push(line),
         }
         let surplus = self.caption_lines.len().saturating_sub(CAPTION_LINES);
@@ -659,7 +668,13 @@ impl CallModel {
     }
 
     pub fn captions_on(&self) -> bool {
-        matches!(self.captions, CaptionState::Starting | CaptionState::On)
+        match self.captions {
+            CaptionState::Starting | CaptionState::On => true,
+            // A start that timed out can still get text from the caption bot, and
+            // those lines still show. Keep the toggle as "turn off" so they can be stopped.
+            CaptionState::Failed(_) => !self.caption_lines.is_empty(),
+            CaptionState::Off => false,
+        }
     }
 
     fn silence(&mut self) {
@@ -728,8 +743,7 @@ impl CallModel {
     }
 
     pub fn can_invite(&self) -> bool {
-        let open_to_everyone = matches!(self.kind, CallKind::Direct | CallKind::Group);
-        self.is_live() && !self.lobby && (open_to_everyone || self.organizes_meeting())
+        self.is_live() && !self.lobby
     }
 
     pub fn tile_role(&self, mri: &str) -> Option<MeetingRole> {
@@ -1387,7 +1401,12 @@ pub fn ended_notice(reason: &EndReason, elapsed: Option<Duration>, peer_name: &s
         EndReason::Cancelled => tr("calls.model.call_cancelled"),
         EndReason::Dropped => tr("calls.model.end_dropped"),
         EndReason::Failed(message) => {
-            tr_with("calls.model.call_failed", &[("message", message.as_str())])
+            let text = if message == "The call stopped unexpectedly" {
+                tr("calls.model.unexpected_stop")
+            } else {
+                message.clone()
+            };
+            tr_with("calls.model.call_failed", &[("message", &text)])
         }
         EndReason::LocalHangup => ended(),
         EndReason::Remote(EndKind::Declined) => {
@@ -1522,6 +1541,18 @@ mod tests {
             mri: "8:orgid:me".into(),
         });
         model
+    }
+
+    #[test]
+    fn any_participant_in_a_live_meeting_can_invite_but_not_from_the_lobby() {
+        let mut model = meeting_with_me();
+        assert!(!model.can_invite());
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(model.can_invite());
+        model.apply(CallUpdate::Lobby(true));
+        assert!(!model.can_invite());
     }
 
     #[test]
@@ -2508,6 +2539,55 @@ mod tests {
             text: text.into(),
             is_final,
         }
+    }
+
+    #[test]
+    fn a_sentence_re_sent_under_a_new_id_replaces_the_line_instead_of_stacking() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::Captions(CaptionState::On));
+        model.note_caption(
+            caption("1", "Kiran", "So basically we had the fix", false),
+            start,
+        );
+        model.note_caption(
+            caption(
+                "2",
+                "Kiran",
+                "So basically we had the fix but teams did the build",
+                false,
+            ),
+            start,
+        );
+        model.note_caption(caption("3", "Bo", "Agreed", true), start);
+        let texts: Vec<&str> = model
+            .caption_lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                "So basically we had the fix but teams did the build",
+                "Agreed"
+            ]
+        );
+    }
+
+    #[test]
+    fn captions_that_still_arrive_after_a_failed_start_can_be_turned_off() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::Captions(CaptionState::Starting));
+        model.apply(CallUpdate::Captions(CaptionState::Failed(
+            "Captions did not start".into(),
+        )));
+        assert!(!model.captions_on());
+        model.note_caption(caption("1", "Ana", "Still here", true), start);
+        assert_eq!(model.caption_lines.len(), 1);
+        assert!(model.captions_on());
+        model.apply(CallUpdate::Captions(CaptionState::Off));
+        assert!(model.caption_lines.is_empty() && !model.captions_on());
     }
 
     #[test]
