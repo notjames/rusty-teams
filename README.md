@@ -31,7 +31,7 @@
 
 Microsoft Teams' biggest problem isn't just resource usage — it's the UX. Upstream [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams) solves the native-client problem while staying close to Teams' familiar layout. **Rusty Teams NJ** diverges intentionally on UX: it keeps the native Rust/GPUI engine and rethinks how you navigate, read, and triage Teams every day.
 
-Upstream protocol fixes and improvements are pulled in as needed, while NJ ships its own releases from [Releases](https://github.com/notjames/rusty-teams-nj/releases) (tags with `-` are pre-releases). For the full history of NJ-specific changes, see [CHANGELOG.md](CHANGELOG.md).
+We merge upstream [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams) nearly daily, so protocol fixes and improvements arrive quickly. But NJ has diverged significantly from upstream because of the Inbox concept: upstream keeps Teams' split Chat and Teams navigation, while NJ runs one Unified Inbox. NJ ships its own releases from [Releases](https://github.com/notjames/rusty-teams-nj/releases) (tags with `-` are pre-releases). For the full history of NJ-specific changes, see [CHANGELOG.md](CHANGELOG.md).
 
 ## The Unified Inbox
 
