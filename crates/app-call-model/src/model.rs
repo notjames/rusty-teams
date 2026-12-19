@@ -728,8 +728,7 @@ impl CallModel {
     }
 
     pub fn can_invite(&self) -> bool {
-        let open_to_everyone = matches!(self.kind, CallKind::Direct | CallKind::Group);
-        self.is_live() && !self.lobby && (open_to_everyone || self.organizes_meeting())
+        self.is_live() && !self.lobby
     }
 
     pub fn tile_role(&self, mri: &str) -> Option<MeetingRole> {
@@ -1527,6 +1526,18 @@ mod tests {
             mri: "8:orgid:me".into(),
         });
         model
+    }
+
+    #[test]
+    fn any_participant_in_a_live_meeting_can_invite_but_not_from_the_lobby() {
+        let mut model = meeting_with_me();
+        assert!(!model.can_invite());
+        model.apply(CallUpdate::State(CallState::Connected {
+            since: Instant::now(),
+        }));
+        assert!(model.can_invite());
+        model.apply(CallUpdate::Lobby(true));
+        assert!(!model.can_invite());
     }
 
     #[test]
