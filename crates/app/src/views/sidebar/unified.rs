@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike as _, Duration, Local, Utc};
 use gpui_kit::assets::IconName;
@@ -16,7 +16,7 @@ use super::{SIDEBAR_SCROLL_DIVIDER, SidebarView, channel_menu, chat_row_selector
 use crate::app_state::{Selection, chat_title};
 use crate::chat_filter::{ChatFilterPill, name_matches};
 use crate::chat_settings_actions::RecentSectionSettings;
-use crate::data::is_one_on_one;
+use crate::data::{FolderInfo, FolderKind, is_one_on_one};
 use crate::sidebar_model::{DateGroupWindow, avatar_for, channel_shown, channel_shows_unread};
 use crate::theme;
 use app_ui_kit::scroll_edge::with_top_edge;
@@ -29,6 +29,7 @@ const SECTION_ORDER_META_KEY: &str = "sidebar_unified_section_order";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum InboxSection {
+    Favorites,
     Recent,
     TeamsChannels,
     DirectMessages,
@@ -36,7 +37,8 @@ pub(super) enum InboxSection {
 }
 
 impl InboxSection {
-    pub(super) const DEFAULT_ORDER: [Self; 4] = [
+    pub(super) const DEFAULT_ORDER: [Self; 5] = [
+        Self::Favorites,
         Self::Recent,
         Self::TeamsChannels,
         Self::DirectMessages,
@@ -45,6 +47,7 @@ impl InboxSection {
 
     fn key(self) -> &'static str {
         match self {
+            Self::Favorites => "favorites",
             Self::Recent => "recent",
             Self::TeamsChannels => "channels",
             Self::DirectMessages => "dms",
@@ -54,6 +57,7 @@ impl InboxSection {
 
     fn title(self) -> &'static str {
         match self {
+            Self::Favorites => "Favorites",
             Self::Recent => "Recent",
             Self::TeamsChannels => "Teams Channels",
             Self::DirectMessages => "Direct Messages",
@@ -63,6 +67,7 @@ impl InboxSection {
 
     fn from_key(key: &str) -> Option<Self> {
         match key.trim() {
+            "favorites" => Some(Self::Favorites),
             "recent" => Some(Self::Recent),
             "channels" => Some(Self::TeamsChannels),
             "dms" => Some(Self::DirectMessages),
@@ -154,6 +159,95 @@ enum RecentEntry {
 struct RecentItem {
     timestamp: chrono::DateTime<Utc>,
     entry: RecentEntry,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_favorite_items(
+    folders: &[FolderInfo],
+    chats: &[ChatRecord],
+    teams: &[SidebarTeam],
+    pinned_set: &HashSet<&str>,
+    query: &str,
+    only_unread: bool,
+    unread_first: bool,
+    sort_by_recent: bool,
+) -> Vec<RecentEntry> {
+    let searching = !query.is_empty();
+    let chats_by_id: HashMap<&str, &ChatRecord> = chats
+        .iter()
+        .map(|chat| (chat.id.as_str(), chat))
+        .collect();
+    let channels_by_id: HashMap<&str, (&SidebarTeam, &ChannelRecord)> = teams
+        .iter()
+        .flat_map(|team| {
+            team.channels
+                .iter()
+                .map(move |channel| (channel.id.as_str(), (team, channel)))
+        })
+        .collect();
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut items: Vec<(bool, Option<chrono::DateTime<Utc>>, RecentEntry)> = Vec::new();
+
+    for folder in folders.iter().filter(|f| f.kind == FolderKind::Favorites) {
+        for id in &folder.conversation_ids {
+            if !seen.insert(id.as_str()) {
+                continue;
+            }
+            if let Some(chat) = chats_by_id.get(id.as_str()) {
+                if only_unread && !chat.unread {
+                    continue;
+                }
+                if searching && !name_matches(query, &chat_title(chat)) {
+                    continue;
+                }
+                items.push((chat.unread, chat.last_message_at, RecentEntry::Chat((*chat).clone())));
+            } else if let Some((team, channel)) = channels_by_id.get(id.as_str()) {
+                let unread = channel_shows_unread(team, channel);
+                if only_unread && !unread {
+                    continue;
+                }
+                if searching
+                    && !name_matches(query, &channel.name)
+                    && !name_matches(query, &team.team.name)
+                {
+                    continue;
+                }
+                let unified = UnifiedChannel {
+                    channel: (*channel).clone(),
+                    pinned: pinned_set.contains(channel.id.as_str()),
+                    unread,
+                    notifications: team.channel_notifications(&channel.id),
+                };
+                items.push((
+                    unread,
+                    channel.last_message_at,
+                    RecentEntry::Channel {
+                        team_name: team.team.name.clone(),
+                        channel: unified,
+                    },
+                ));
+            }
+        }
+    }
+
+    if sort_by_recent || unread_first {
+        items.sort_by(|a, b| {
+            let unread_cmp = if unread_first {
+                b.0.cmp(&a.0)
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            let recent_cmp = if sort_by_recent {
+                b.1.cmp(&a.1)
+            } else {
+                std::cmp::Ordering::Equal
+            };
+            unread_cmp.then(recent_cmp)
+        });
+    }
+
+    items.into_iter().map(|(_, _, entry)| entry).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -427,12 +521,14 @@ impl SidebarView {
         let show_groups_bucket = !show_done && only_groups;
         let show_dm_section = show_done || show_dms_bucket || show_groups_bucket;
         let show_meetings_section = !show_done && only_meetings;
+        let show_favorites_section = !show_done && self.show_favorites;
         let any_unread_filter = only_unread;
 
         let (
             selected,
             menu_context,
             recent_settings,
+            favorite_items,
             recent_items,
             teams,
             hidden_teams,
@@ -455,6 +551,20 @@ impl SidebarView {
                 .iter()
                 .map(String::as_str)
                 .collect();
+            let favorite_items = if show_favorites_section {
+                collect_favorite_items(
+                    &state.directory.folders,
+                    &state.sidebar.chats,
+                    &state.sidebar.teams,
+                    &pinned_set,
+                    query,
+                    only_unread,
+                    self.unread_first,
+                    self.sort_favorites_by_recent,
+                )
+            } else {
+                Vec::new()
+            };
             let recent_items = collect_recent_items(
                 recent_settings,
                 Utc::now(),
@@ -575,6 +685,7 @@ impl SidebarView {
                 selected,
                 menu_context,
                 recent_settings,
+                favorite_items,
                 recent_items,
                 teams,
                 hidden_teams,
@@ -595,6 +706,7 @@ impl SidebarView {
             || !only_groups
             || !only_meetings;
         let nothing_matches = filter_non_default
+            && favorite_items.is_empty()
             && recent_items.is_empty()
             && teams.is_empty()
             && hidden_teams.is_empty()
@@ -612,6 +724,65 @@ impl SidebarView {
 
         for section in &section_order {
             match *section {
+                InboxSection::Favorites => {
+                    if !show_favorites_section {
+                        continue;
+                    }
+                    list = list.child(self.inbox_section_heading(
+                        InboxSection::Favorites,
+                        !rendered_any,
+                        &sidebar_entity,
+                    ));
+                    rendered_any = true;
+                    let fav_expanded = searching
+                        || (any_unread_filter
+                            && favorite_items.iter().any(|entry| match entry {
+                                RecentEntry::Chat(chat) => chat.unread,
+                                RecentEntry::Channel { channel, .. } => channel.unread,
+                            }))
+                        || !self.collapsed_unified.contains("favorites");
+                    list = list.child(self.unified_section_header_colored(
+                        "favorites",
+                        "FAVORITES",
+                        favorite_items.len(),
+                        fav_expanded,
+                        Some(cobalt.into()),
+                        cx,
+                    ));
+                    if fav_expanded {
+                        if favorite_items.is_empty() {
+                            list = list.child(empty_hint("No favorites"));
+                        } else {
+                            for entry in &favorite_items {
+                                match entry {
+                                    RecentEntry::Chat(chat) => {
+                                        let is_sel =
+                                            selected == Some(Selection::Chat(chat.id.clone()));
+                                        list = list.child(self.unified_chat_row(
+                                            chat,
+                                            &self.state.read(cx).directory,
+                                            &menu_context,
+                                            is_sel,
+                                            &sidebar_entity,
+                                            "favorites",
+                                        ));
+                                    }
+                                    RecentEntry::Channel { team_name, channel } => {
+                                        let is_sel = selected
+                                            == Some(Selection::Channel(channel.channel.id.clone()));
+                                        list = list.child(self.unified_channel_row(
+                                            channel,
+                                            is_sel,
+                                            &sidebar_entity,
+                                            "favorites",
+                                            Some(team_name.as_str()),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 InboxSection::Recent => {
                     if !recent_settings.enabled {
                         continue;
@@ -644,7 +815,7 @@ impl SidebarView {
                             let mut recent_groups: Vec<(&'static str, Vec<&RecentItem>)> = Vec::new();
                             for sub_section in &section_order {
                                 match *sub_section {
-                                    InboxSection::Recent => {}
+                                    InboxSection::Favorites | InboxSection::Recent => {}
                                     InboxSection::TeamsChannels => {
                                         let items: Vec<&RecentItem> = recent_items
                                             .iter()
@@ -1776,17 +1947,6 @@ impl SidebarView {
             .into_any_element()
     }
 
-    fn unified_section_header(
-        &self,
-        key: &'static str,
-        label: &'static str,
-        count: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let expanded = !self.collapsed_unified.contains(key);
-        self.unified_section_header_state(key, label, count, expanded, cx)
-    }
-
     fn unified_section_header_state(
         &self,
         key: &'static str,
@@ -2515,10 +2675,11 @@ mod tests {
     use store::{ChannelRecord, ChatRecord, SidebarTeam, TeamRecord, TeamRights};
 
     use super::{
-        InboxSection, RecentEntry, RecentItem, collect_recent_items, load_section_order,
-        move_section, reorder_section, save_section_order,
+        InboxSection, RecentEntry, RecentItem, collect_favorite_items, collect_recent_items,
+        load_section_order, move_section, reorder_section, save_section_order,
     };
     use crate::chat_settings_actions::RecentSectionSettings;
+    use crate::data::{FolderInfo, FolderKind};
 
     fn test_chat(id: &str, kind: &str, ts: chrono::DateTime<Utc>, unread: bool) -> ChatRecord {
         ChatRecord {
@@ -2653,16 +2814,19 @@ mod tests {
         let store = store::Store::open_in_memory().unwrap();
         let mut order = load_section_order(&store);
         assert_eq!(order, InboxSection::DEFAULT_ORDER);
+        assert_eq!(order[0], InboxSection::Favorites);
+        assert_eq!(order[1], InboxSection::Recent);
 
         assert!(reorder_section(
             &mut order,
             InboxSection::Meetings,
-            InboxSection::Recent
+            InboxSection::Favorites
         ));
         assert_eq!(
             order,
             vec![
                 InboxSection::Meetings,
+                InboxSection::Favorites,
                 InboxSection::Recent,
                 InboxSection::TeamsChannels,
                 InboxSection::DirectMessages,
@@ -2674,6 +2838,7 @@ mod tests {
             order,
             vec![
                 InboxSection::Meetings,
+                InboxSection::Favorites,
                 InboxSection::TeamsChannels,
                 InboxSection::Recent,
                 InboxSection::DirectMessages,
@@ -2691,10 +2856,44 @@ mod tests {
             load_section_order(&store),
             vec![
                 InboxSection::DirectMessages,
+                InboxSection::Favorites,
                 InboxSection::Recent,
                 InboxSection::TeamsChannels,
                 InboxSection::Meetings,
             ]
         );
+    }
+
+    #[test]
+    fn favorite_items_collect_chats_and_channels_and_respect_filters() {
+        let now = Utc::now();
+        let chats = vec![
+            test_chat("dm-read", "oneOnOne", now - Duration::hours(1), false),
+            test_chat("dm-unread", "oneOnOne", now - Duration::hours(3), true),
+            test_chat("dm-other", "oneOnOne", now, true),
+        ];
+        let teams = vec![test_team("t1", "ch-fav", now - Duration::hours(2), false)];
+        let folders = vec![FolderInfo {
+            id: "fav".into(),
+            name: "Favorites".into(),
+            kind: FolderKind::Favorites,
+            expanded: Some(true),
+            conversation_ids: vec!["dm-read".into(), "ch-fav".into(), "dm-unread".into()],
+        }];
+        let pinned = HashSet::new();
+        fn entry_id(entry: &RecentEntry) -> &str {
+            match entry {
+                RecentEntry::Chat(chat) => chat.id.as_str(),
+                RecentEntry::Channel { channel, .. } => channel.channel.id.as_str(),
+            }
+        }
+
+        let items = collect_favorite_items(&folders, &chats, &teams, &pinned, "", false, true, true);
+        let ids: Vec<&str> = items.iter().map(entry_id).collect();
+        assert_eq!(ids, vec!["dm-unread", "dm-read", "ch-fav"]);
+
+        let unread = collect_favorite_items(&folders, &chats, &teams, &pinned, "", true, true, true);
+        let unread_ids: Vec<&str> = unread.iter().map(entry_id).collect();
+        assert_eq!(unread_ids, vec!["dm-unread"]);
     }
 }
