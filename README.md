@@ -4,14 +4,14 @@
 
 # Rusty Teams NJ
 
-**A native Microsoft Teams client, written in Rust. Runs on Windows, Linux and macOS. Just sign in.**
+**An opinionated, native Microsoft Teams client in Rust — built to fix Teams' UX, not just wrap it.**
 
 [![Rust](https://img.shields.io/badge/Rust-2024-dea584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI-c4642d)](https://www.gpui.rs/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-3b3b3b)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2ea043)](LICENSE)
 
-[Features](#features) · [Changelog](CHANGELOG.md) · [Known bugs](#known-bugs) · [Install](#install) · [How it works](#how-it-works) · [Upstream roadmap](ROADMAP.md)
+[Why NJ](#why-rusty-teams-nj) · [Features](#features) · [Changelog](CHANGELOG.md) · [Known bugs](#known-bugs) · [Install](#install) · [How it works](#how-it-works)
 
 <a href="https://youtu.be/TbThfI_MqEI"><img src="site/assets/img/promo-youtube.jpg" alt="Rusty Teams product tour on YouTube" width="800"></a>
 
@@ -20,15 +20,18 @@
 > [!NOTE]
 > Unofficial, not affiliated with Microsoft. It uses the same web APIs as the Teams web app, which can change at any time.
 
-## This fork
+## Why Rusty Teams NJ
 
-This repository is a personal-use fork of [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams). Day-to-day use happens here so fixes are available before upstream review finishes. Each change is offered upstream as its own pull request. Upstream does accept contributions; review and merge there have been slow, so this fork keeps shipping in the meantime.
+| | Microsoft Teams | Upstream [Rusty Teams](https://github.com/danieldaeschle/rusty-teams) | **Rusty Teams NJ** |
+|---|---|---|---|
+| **Runtime** | Heavy web wrapper | Fast native Rust / GPUI | Fast native Rust / GPUI |
+| **Navigation** | Split Chat vs Teams/Channels | Mirrors Teams' split navigation | **Unified Inbox** — one sidebar with toggleable scope pills, drag-and-drop section order, Recent/Favorites, and Archive/Hidden |
+| **Channels** | Heavy framed post cards | Mirrors Teams' Posts layout | **Slack-style Threads** by default — flat feed + resizable right-hand Thread side pane (Posts mode still optional) |
+| **Triage & polish** | Rigid UI, buried controls | Faithful to Teams conventions | Custom `theme.toml`, regional Date & Time formats, shorter `@mentions`, right-click 1:1 Call, on-demand guest-org sign-in |
 
-Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that contains `-` is published as a pre-release. Download them from [Releases](https://github.com/notjames/rusty-teams-nj/releases).
+Microsoft Teams' biggest problem isn't just resource usage — it's the UX. Upstream [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams) solves the native-client problem while staying close to Teams' familiar layout. **Rusty Teams NJ** diverges intentionally on UX: it keeps the native Rust/GPUI engine and rethinks how you navigate, read, and triage Teams every day.
 
-For the full list of fork-specific features and bug fixes, see [CHANGELOG.md](CHANGELOG.md).
-
-The fork merges upstream `danieldaeschle/rusty-teams` weekly, so upstream fixes and features arrive here on a regular cadence.
+Upstream protocol fixes and improvements are pulled in as needed, while NJ ships its own releases from [Releases](https://github.com/notjames/rusty-teams-nj/releases) (tags with `-` are pre-releases). For the full history of NJ-specific changes, see [CHANGELOG.md](CHANGELOG.md).
 
 ## Known bugs
 
