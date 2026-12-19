@@ -31,19 +31,26 @@
 
 Microsoft Teams' biggest problem isn't just resource usage — it's the UX. Upstream [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams) solves the native-client problem while staying close to Teams' familiar layout. **Rusty Teams NJ** diverges intentionally on UX: it keeps the native Rust/GPUI engine and rethinks how you navigate, read, and triage Teams every day.
 
-### The Inbox, in demo mode
+Upstream protocol fixes and improvements are pulled in as needed, while NJ ships its own releases from [Releases](https://github.com/notjames/rusty-teams-nj/releases) (tags with `-` are pre-releases). For the full history of NJ-specific changes, see [CHANGELOG.md](CHANGELOG.md).
+
+## The Unified Inbox
+
+Teams splits your conversations across Chat and Teams and makes you hunt for them. Rusty Teams NJ puts them in one sidebar: direct messages, group chats, meetings, team channels, and a **Recent** section that keeps the conversations you're using at the top.
+
+<p align="center"><img src="docs/screenshots/inbox-all-sections.png" alt="Unified Inbox sidebar with Recent, Teams Channels, Direct Messages, Group Messages and Meetings in one list" width="520"><br><i>Everything in one sidebar, in demo mode.</i></p>
+
+Scope pills (DMs, Groups, Meetings, Teams, Unread) narrow the list without leaving the Inbox:
 
 <table>
 <tr>
-<td align="center"><b>Every section at once</b><br><img src="docs/screenshots/inbox-all-sections.png" alt="Unified Inbox with Recent, Teams Channels, Direct Messages, Group Messages and Meetings in one sidebar" width="260"></td>
-<td align="center"><b>Unread filter</b><br><img src="docs/screenshots/inbox-unread.png" alt="Unified Inbox with the Unread scope pill on" width="260"></td>
+<td align="center"><b>Unread only</b><br><img src="docs/screenshots/inbox-unread.png" alt="Unified Inbox with the Unread scope pill on" width="260"></td>
 <td align="center"><b>Recent only</b><br><img src="docs/screenshots/inbox-recent.png" alt="Unified Inbox showing only the Recent section" width="260"></td>
 </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/settings-chats-layout.png" alt="Settings, Chats and channels: Recent section toggles and Threads or Posts channel layout" width="560"><br><i>Chats and channels settings: Recent controls and the Threads or Posts channel layout.</i></p>
+Which sections show, how long Recent keeps a conversation, and the Threads or Posts channel layout are under **Settings > Chats and channels**:
 
-Upstream protocol fixes and improvements are pulled in as needed, while NJ ships its own releases from [Releases](https://github.com/notjames/rusty-teams-nj/releases) (tags with `-` are pre-releases). For the full history of NJ-specific changes, see [CHANGELOG.md](CHANGELOG.md).
+<p align="center"><img src="docs/screenshots/settings-chats-layout.png" alt="Settings, Chats and channels: Recent section toggles and Threads or Posts channel layout" width="560"></p>
 
 ## Known bugs
 
