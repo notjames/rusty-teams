@@ -21,7 +21,7 @@ use crate::views::title_bar::TITLE_BAR_HEIGHT;
 use gpui_kit::component::{h_flex, input::InlineToken, v_flex};
 use std::ops::Range;
 use store::Store;
-use teams_core::{MentionCandidate, MentionTarget};
+use teams_core::{MentionCandidate, MentionTarget, OBJECT_MARK};
 
 const MENTION_FIRST_NAME_KEY: &str = "mention_first_name_only";
 
@@ -64,7 +64,7 @@ pub fn active_mention(
     if before[..at]
         .chars()
         .next_back()
-        .is_some_and(|previous| !previous.is_whitespace())
+        .is_some_and(|previous| !previous.is_whitespace() && previous != OBJECT_MARK)
     {
         return None;
     }
@@ -226,8 +226,20 @@ impl Composer {
         self.mention_inputs.insert(token_id.clone(), mention);
         self.input.update(cx, |state, cx| {
             let token = InlineToken::new(token_id, label);
+            // The input refuses a token while an IME still has the typed name marked.
+            state.unmark_text(window, cx);
+            let mut range = popup.range;
+            // `teams_core` places no mention right after an image, nor after the word before it once the image is dropped.
             if state
-                .replace_range_with_token(popup.range, token, window, cx)
+                .value()
+                .get(..range.start)
+                .is_some_and(|before| before.ends_with(OBJECT_MARK))
+            {
+                state.apply_edits(&[(range.start..range.start, " ".into())], window, cx);
+                range = range.start + 1..range.end + 1;
+            }
+            if state
+                .replace_range_with_token(range, token, window, cx)
                 .is_ok()
             {
                 state.insert(" ", window, cx);

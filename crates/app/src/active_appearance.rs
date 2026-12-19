@@ -1,9 +1,7 @@
 use gpui_kit::*;
 use store::Store;
 
-use crate::appearance::{
-    self, AppIcon, AppearanceSettings, PostInputOutline, SystemTheme, ThemeChoice,
-};
+use crate::appearance::{self, AppearanceSettings, PostInputOutline, SystemTheme, ThemeChoice};
 use crate::theme::{self, ColorScheme};
 use crate::zoom;
 
@@ -142,7 +140,7 @@ pub fn highlight_color_or_accent(cx: &App) -> Hsla {
 #[cfg(target_os = "linux")]
 pub fn show_app_icon_on_desktop(cx: &App) {
     let icon = current(cx).app_icon;
-    app_base::linux_desktop::show_app_icon(icon.png(), icon == AppIcon::default());
+    app_base::linux_desktop::show_app_icon(icon.png(), icon == appearance::AppIcon::default());
 }
 
 pub fn set_zoom(zoom: f32, store: &Store, cx: &mut App) -> bool {
