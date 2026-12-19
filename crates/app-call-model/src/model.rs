@@ -668,7 +668,13 @@ impl CallModel {
     }
 
     pub fn captions_on(&self) -> bool {
-        matches!(self.captions, CaptionState::Starting | CaptionState::On)
+        match self.captions {
+            CaptionState::Starting | CaptionState::On => true,
+            // A start that timed out can still get text from the caption bot, and
+            // those lines still show. Keep the toggle as "turn off" so they can be stopped.
+            CaptionState::Failed(_) => !self.caption_lines.is_empty(),
+            CaptionState::Off => false,
+        }
     }
 
     fn silence(&mut self) {
@@ -2566,6 +2572,22 @@ mod tests {
                 "Agreed"
             ]
         );
+    }
+
+    #[test]
+    fn captions_that_still_arrive_after_a_failed_start_can_be_turned_off() {
+        let mut model = meeting_with_me();
+        let start = Instant::now();
+        model.apply(CallUpdate::Captions(CaptionState::Starting));
+        model.apply(CallUpdate::Captions(CaptionState::Failed(
+            "Captions did not start".into(),
+        )));
+        assert!(!model.captions_on());
+        model.note_caption(caption("1", "Ana", "Still here", true), start);
+        assert_eq!(model.caption_lines.len(), 1);
+        assert!(model.captions_on());
+        model.apply(CallUpdate::Captions(CaptionState::Off));
+        assert!(model.caption_lines.is_empty() && !model.captions_on());
     }
 
     #[test]
