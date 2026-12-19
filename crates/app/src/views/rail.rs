@@ -61,7 +61,7 @@ fn rail_items(
         },
         RailItem {
             tab: SidebarTab::Chats,
-            label: "Inbox".to_owned(),
+            label: tr("rail.inbox"),
             shortcut_label: "Show Chats",
             icon: IconName::MessageSquare,
             badge: if unread_chats > 0 {
@@ -106,6 +106,14 @@ fn rail_items(
         });
     }
     items
+}
+
+fn display_label(item: &RailItem) -> String {
+    match item.tab {
+        SidebarTab::Chats => tr("rail.chat_short"),
+        SidebarTab::Calendar => tr("rail.calendar_short"),
+        _ => item.label.clone(),
+    }
 }
 
 fn tooltip_text(item: &RailItem) -> SharedString {
@@ -162,7 +170,7 @@ fn item_element(item: &RailItem, active: bool) -> Stateful<Div> {
                 .line_height(px(LABEL_HEIGHT))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
-                .child(item.label.clone()),
+                .child(display_label(item)),
         )
         .children(badge(item.badge))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
@@ -333,7 +341,7 @@ impl Render for RailView {
 mod tests {
     use app_base::ui_locale::apply_locale;
 
-    use super::{RailBadge, count_badge_for, rail_items, tooltip_text};
+    use super::{RailBadge, count_badge_for, display_label, rail_items, tooltip_text};
     use crate::i18n::tr;
     use crate::views::sidebar::SidebarTab;
 
@@ -354,6 +362,27 @@ mod tests {
                 SidebarTab::Calls
             ]
         );
+    }
+
+    #[test]
+    fn french_rail_uses_short_labels_and_preserves_full_tooltips() {
+        let _guard = crate::i18n::locale_test_lock();
+        apply_locale("fr");
+        let items = rail_items(0, 0, false, true, true, true, None);
+        let chat = items
+            .iter()
+            .find(|item| item.tab == SidebarTab::Chats)
+            .unwrap();
+        let calendar = items
+            .iter()
+            .find(|item| item.tab == SidebarTab::Calendar)
+            .unwrap();
+        assert_eq!(display_label(chat), "Tchat");
+        assert_eq!(display_label(calendar), "Agenda");
+        assert_eq!(chat.label, "Boîte de réception");
+        assert_eq!(calendar.label, "Calendrier");
+        assert!(tooltip_text(chat).starts_with("Boîte de réception"));
+        assert!(tooltip_text(calendar).starts_with("Calendrier"));
     }
 
     #[test]

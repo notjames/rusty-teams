@@ -62,6 +62,8 @@ pub(super) struct DriveState {
     pub(super) leave_at: Option<Instant>,
     pub(super) restart_requested: bool,
     pub(super) restart_attempted: bool,
+    /// When the next ICE restart is due.
+    pub(super) restart_at: Option<Instant>,
     pub(super) reconnect_deadline: Option<Instant>,
     pub(super) next: Option<NextPeer>,
     pub(super) roster: Roster,
@@ -103,6 +105,7 @@ pub(super) struct DriveState {
     pub(super) send_requests: RequestFilter,
     pub(super) send_capabilities: SendCapabilityReporter,
     pub(super) bitrate_governor: BitrateGovernor,
+    pub(super) last_bitrate_cap_error: Option<String>,
     pub(super) same_peer_deadline: Option<Instant>,
     pub(super) same_peer_grace_until: Option<Instant>,
     pub(super) meeting_chat: Option<String>,
@@ -110,6 +113,7 @@ pub(super) struct DriveState {
     pub(super) share_pending: Option<ShareSource>,
     pub(super) portal_pending: Option<ShareKind>,
     pub(super) glare_resend: Option<GlareResend>,
+    pub(super) share_carry: ShareCarry,
     pub(super) deferred_changes: Vec<Change>,
     pub(super) remote_direct_share: Option<String>,
     pub(super) sent_replacement: Option<Replacement>,
@@ -152,8 +156,9 @@ pub(super) async fn prepare(
     let accept_mode = incoming
         .as_ref()
         .map_or(AcceptMode::Audio, |incoming| incoming.accept);
-    let (links, participant, mut callbacks, incoming_media) = match incoming {
+    let (mut links, participant, mut callbacks, incoming_media) = match incoming {
         Some(IncomingCall {
+            callback_changes: _,
             accept: _,
             notification,
             attached,
@@ -217,14 +222,25 @@ pub(super) async fn prepare(
         format!("relay grant, expires in {} s", grant.expires_in_seconds),
     );
 
-    let factory = devices::shared_factory();
+    let factory = control
+        .until_hangup(devices::shared_factory_async())
+        .await?;
     let mut input = options.input.clone();
     let mut output = options.output.clone();
-    let audio = AudioSetup::start(&factory, options.audio, options.tone_hz, &input, &output);
-    audio.set_device_tracks_enabled(false);
+    let audio = AudioSetup::start(
+        &factory,
+        options.audio,
+        options.tone_hz,
+        &input,
+        &output,
+        options.mic,
+    );
+    audio.set_track_enabled(false);
     let mic = match warm_microphone {
         _ if !audio.microphone_pending => MicStart::settled(),
         Some(warm) => MicStart::opening(warm),
+        // The unmute of the join dialog can arrive during the requests above.
+        None if control.unmute_waits() => MicStart::opening(WarmMicrophone::start(&options.input)),
         None => MicStart::released(),
     };
     control.send(CallUpdate::ListenOnly(audio.listen_only));
@@ -269,7 +285,7 @@ pub(super) async fn prepare(
         output: output.clone(),
     });
     let mut mic_settings = options.mic;
-    let mut track = audio.device_track(mic_settings).clone();
+    let track = audio.track.clone();
     live.audio = Some(audio);
     let mut local_video = LocalVideo::new(
         &factory,
@@ -507,6 +523,8 @@ pub(super) async fn prepare(
             let modalities = accepted_modalities(
                 matches!(video_answer, AnswerVideo::Send(_)) && answered.camera_mid.is_some(),
             );
+            // The socket used for attach can change while ringing or gathering ICE.
+            links = inner.refresh_route(links.call_id());
             let acknowledged = setup_step(
                 control,
                 signaling.accept(
@@ -599,7 +617,7 @@ pub(super) async fn prepare(
     live.audio
         .as_ref()
         .expect("audio set above")
-        .set_device_tracks_enabled(initial.track_enabled && !silence_waits);
+        .set_track_enabled(initial.track_enabled && !silence_waits);
     if muted {
         control.send(CallUpdate::Muted(true));
     }
@@ -681,10 +699,8 @@ pub(super) async fn prepare(
     let mut share_sound_wanted = false;
     let mut audio_disabled = false;
     let mut remote_audio: Option<RtcAudioTrack> = None;
-    if mic.pending() {
-        // Music mode opens its own capture once the device is open, see `settle_microphone`.
-        crate::noise_stage::apply_for_outgoing(mic_settings, true);
-    } else {
+    // Music mode opens its own capture once the device is open, see `settle_microphone`.
+    if !mic.pending() {
         sync_software_audio(
             &factory,
             options,
@@ -701,7 +717,6 @@ pub(super) async fn prepare(
             ),
             false,
             &mut software_audio,
-            mic_settings,
             control,
             timeline,
         );
@@ -801,6 +816,7 @@ pub(super) async fn prepare(
         leave_at,
         restart_requested: false,
         restart_attempted: false,
+        restart_at: None,
         reconnect_deadline,
         next,
         roster,
@@ -842,6 +858,7 @@ pub(super) async fn prepare(
         send_requests,
         send_capabilities,
         bitrate_governor,
+        last_bitrate_cap_error: None,
         same_peer_deadline,
         same_peer_grace_until,
         meeting_chat,
@@ -849,6 +866,7 @@ pub(super) async fn prepare(
         share_pending,
         portal_pending,
         glare_resend,
+        share_carry: ShareCarry::Idle,
         deferred_changes,
         remote_direct_share,
         sent_replacement,
