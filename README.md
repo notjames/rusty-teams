@@ -24,7 +24,7 @@
 
 This repository is a personal-use fork of [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams). Day-to-day use happens here so fixes are available before upstream review finishes. Each change is offered upstream as its own pull request. Upstream does accept contributions; review and merge there have been slow, so this fork keeps shipping in the meantime.
 
-Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that contains `-` is published as a pre-release. Download them from [Releases](https://github.com/notjames/rusty-teams/releases).
+Releases for this fork are built on GitHub when a `v*` tag is pushed. A tag that contains `-` is published as a pre-release. Download them from [Releases](https://github.com/notjames/rusty-teams-nj/releases).
 
 For the full list of fork-specific features and bug fixes, see [CHANGELOG.md](CHANGELOG.md).
 
@@ -34,10 +34,11 @@ The fork merges upstream `danieldaeschle/rusty-teams` weekly, so upstream fixes 
 
 - **Intermittent meeting screenshare failure.** Occasionally, an incoming screenshare in a meeting does not appear (or freezes mid-share) until leaving and rejoining the meeting. Under investigation.
 - **Meeting leave / `/part` state.** Occasionally, leaving a meeting or roster updates around `/part` can leave stale call/share state. Under investigation.
+- **Jumping between calls.** Joining another call while already in a meeting does not yet hold/resume the first call (in progress).
 
 ## Install
 
-Download the build for your platform from this fork's [Releases](https://github.com/notjames/rusty-teams/releases) and sign in with your work account. Upstream releases stay on [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams/releases).
+Download the build for your platform from this fork's [Releases](https://github.com/notjames/rusty-teams-nj/releases) and sign in with your work account. Upstream releases stay on [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams/releases).
 
 - Works in company tenants: just sign in with your work account. Nothing to register, it uses the Teams web app your account may already use.
 - Starts from a local cache, then syncs live over the Teams realtime socket.
@@ -49,8 +50,9 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 
 **Chats and channels**
 
+- Unified Inbox with toggleable scope pills (DMs, Groups, Meetings, Teams, Unread), drag-and-drop section reordering, configurable Recent/Favorites, and Archive/Hidden sections
+- Slack-style Threads channel layout with resizable Thread side pane (default), or classic Teams-style Posts cards
 - Pin order, chat folders, hidden teams, Muted and Meeting chats sections
-- Channel posts as in Teams: one card per post, latest replies, inline reply, posts with a subject
 - Channel tabs, Shared tab, per-channel notifications
 - Read receipts, typing indicator, presence, own status and status message
 - Activity feed for messages, @mentions and reactions
@@ -66,8 +68,8 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 
 **Calls and meetings**
 
-- 1:1 and group calls, incoming call toast, missed calls in Activity
-- Join meetings from their chat: lobby, roster, speaking indicator
+- 1:1 and group calls (including right-click Call on 1:1 chats), incoming call toast, missed calls in Activity
+- Join meetings from their chat: lobby, roster, speaking indicator, participant invites
 - Video, screen sharing, background blur, live captions
 - Organizer controls: admit, mute, pin, spotlight, remove
 - Mini window while you read other chats
@@ -86,7 +88,8 @@ Nightly builds of `main` are pre-releases tagged `v<next version>-nightly.<date>
 **App**
 
 - Automatic updates on Windows, opt-in on Linux
-- Guest orgs: switch between your home and guest tenants, with unread counts
+- Guest orgs: switch between your home and guest tenants, with unread counts and on-demand sign-in
+- Custom theme file (`~/.config/rustyteams/theme.toml`), regional Date & Time format customization
 - Single instance, tray icon
 
 After each call, a pseudonymized call report is saved to the app data folder `call-reports` (newest 30). Settings > Devices turns it off.
