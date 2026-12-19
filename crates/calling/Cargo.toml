@@ -50,10 +50,10 @@ objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSProcessInfo"] }
 
 [target.'cfg(not(any(windows, target_os = "linux")))'.dependencies]
-ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31"] }
 
 [target.'cfg(windows)'.dependencies]
-ort = { version = "=2.0.0-rc.14", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31", "directml"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-31", "directml"] }
 windows = { version = "0.62", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
