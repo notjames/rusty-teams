@@ -57,7 +57,7 @@ Which sections show, how long Recent keeps a conversation, and the Threads or Po
 Open issues, as of 2026-12-19. Status is what's reported, not what's verified in every case.
 
 - **Meeting screenshare freezes.** An incoming share in a meeting sometimes doesn't appear, or freezes mid-share, until you leave and rejoin.
-- **Stale state after leaving a meeting.** Leaving a meeting or a roster update around `/part` can leave call or share state behind.
+- **Stale state after leaving a meeting.** Leaving a meeting, or a participant list update that arrives as you leave, can leave call or share state behind.
 - **1:1 ring-in stuck on "Ringing".** The tile stays on "Ringing" after the person joins, then disappears while they're still in the meeting. Needs a call log from a repro.
 - **Captions can't be turned off from the UI after a failed start.** The "Captions off" menu item works once captions show text, but there's no visible hint about how to disable them. The caption bot may keep transcribing after a failed start.
 - **Search jumps to newest.** Selecting a search hit scrolls to it, then the view snaps to the newest message in the thread.
