@@ -54,9 +54,13 @@ Which sections show, how long Recent keeps a conversation, and the Threads or Po
 
 ## Known bugs
 
-- **Intermittent meeting screenshare failure.** Occasionally, an incoming screenshare in a meeting does not appear (or freezes mid-share) until leaving and rejoining the meeting. Under investigation.
-- **Meeting leave / `/part` state.** Occasionally, leaving a meeting or roster updates around `/part` can leave stale call/share state. Under investigation.
-- **Jumping between calls.** Joining another call while already in a meeting does not yet hold/resume the first call (in progress).
+Open issues, as of 2026-12-19. Status is what's reported, not what's verified in every case.
+
+- **Meeting screenshare freezes.** An incoming share in a meeting sometimes doesn't appear, or freezes mid-share, until you leave and rejoin.
+- **Stale state after leaving a meeting.** Leaving a meeting or a roster update around `/part` can leave call or share state behind.
+- **1:1 ring-in stuck on "Ringing".** The tile stays on "Ringing" after the person joins, then disappears while they're still in the meeting. Needs a call log from a repro.
+- **Captions can't be turned off from the UI after a failed start.** The "Captions off" menu item works once captions show text, but there's no visible hint about how to disable them. The caption bot may keep transcribing after a failed start.
+- **Search jumps to newest.** Selecting a search hit scrolls to it, then the view snaps to the newest message in the thread.
 
 ## Install
 
@@ -267,7 +271,17 @@ Contributing: see [CONTRIBUTING.md](CONTRIBUTING.md). [AGENTS.md](AGENTS.md) map
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md) is the **upstream** roadmap: feature parity with the Microsoft Teams desktop client, maintained by [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams). This fork does not keep a separate roadmap. Fixes land here first and are sent upstream as pull requests.
+Fork work in progress and planned, in rough priority order:
+
+- **Hold and resume on call jump.** Joining another call during a call puts the first one on hold, with Resume. In progress on `feat/call-hold-resume`. Meetings park locally (mic, camera, and incoming audio off) since the protocol doesn't hold meetings.
+- **"On hold..." tile for participants.** Show when someone in a meeting has moved to another call. Needs a Teams roster capture first.
+- **Fix the 1:1 ring-in "Ringing" tile.** Needs a call log from a repro.
+- **Keep the found message in view after search.** The parked snap-to-newest fix.
+- **Captions: a visible way to turn them off, and stop the bot after a failed start.**
+- **Partial-screen share ("specify rectangle portion of screen").** Source not yet found; it existed in an experimental build.
+- **Non-English locales.** Back-burnered until a native reviewer is available.
+
+Upstream's feature-parity roadmap is in [ROADMAP.md](ROADMAP.md), maintained by [danieldaeschle/rusty-teams](https://github.com/danieldaeschle/rusty-teams).
 
 ## License
 
