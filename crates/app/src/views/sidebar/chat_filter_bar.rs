@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, tooltip::Tooltip, v_flex};
@@ -7,10 +5,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{NEW_CHAT_BUTTON_SIZE, SidebarEvent, SidebarTab, SidebarView};
-use crate::app_state::Selection;
 use crate::chat_filter::{
     ChatFilterPill, filter_clear_all, filter_clear_text, filter_close_box, filter_no_matches,
-    filter_placeholder, filter_show_box, mentioned_conversations,
+    filter_placeholder, filter_show_box,
 };
 use crate::i18n::tr_args;
 use crate::theme;
@@ -56,21 +53,6 @@ impl SidebarView {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
         cx.notify();
-    }
-
-    pub(super) fn mentioned_chats(&self, cx: &App) -> HashSet<String> {
-        if !self.chat_filter.has(ChatFilterPill::Mentions) {
-            return HashSet::new();
-        }
-        let activity = self.activity_panel.read(cx).activity();
-        mentioned_conversations(activity.read(cx).feed().unread_entries())
-    }
-
-    pub(super) fn selected_chat_id(&self, cx: &App) -> Option<String> {
-        match &self.state.read(cx).selection {
-            Some(Selection::Chat(chat_id)) => Some(chat_id.clone()),
-            _ => None,
-        }
     }
 
     fn close_filter_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -143,27 +125,6 @@ impl SidebarView {
         if self.filter_input.is_none() {
             let _ = self.filter_input(window, cx);
         }
-    }
-
-    pub(super) fn filter_input_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let input_row = self
-            .filter_input
-            .clone()
-            .map(|input| self.filter_input_row(&input, cx));
-        v_flex()
-            .flex_none()
-            .w_full()
-            .pb(px(6.))
-            .children(input_row)
-    }
-
-    pub(super) fn filter_pills_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .debug_selector(|| FILTER_TAG.into())
-            .flex_none()
-            .w_full()
-            .pb(px(8.))
-            .child(self.filter_pills(cx))
     }
 
     pub(super) fn filter_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
